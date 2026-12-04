@@ -21,4 +21,5 @@ case "$#:${1:-}" in
 esac
 # Make-specific options from a caller must not select a different installation.
 unset DSH_INIT_DIR DSH_INIT_WEB_ONLY DSH_INIT_MARKETPLACE DSH_INIT_RESUME DSH_INIT_REBUILD
+/bin/sh "$repository/scripts/sync-release-checkout.sh" "$repository"
 exec /bin/sh "$repository/scripts/init.sh" --dir "$installation" "$@"

@@ -49,7 +49,7 @@ export async function doctor({ directory = defaultDirectory(), repo = repository
   const runtime = join(root, 'runtime'), profile = join(home, 'profiles/web'), release = await releaseInfo(repo)
   let replacements = []
   try {
-    replacements = await homeProfileUpdates({ home, repo, release })
+    replacements = await homeProfileUpdates({ home, repo, release, runtime })
     log('Upgrade target: DSH ' + release.dshVersion)
     for (const item of replacements) log('  ' + item.id + ': ' + item.current + ' -> ' + item.target)
     const manifest = JSON.parse(await readFile(join(profile, 'package.json'), 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; return '{}' }))

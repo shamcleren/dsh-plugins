@@ -22,3 +22,5 @@
 ## 历史归档
 
 早期的 DSH `0.1.x` 兼容性记录、`security-scan` `0.1.0`–`0.17.1` 迭代记录以及早期独立 `wechat` 插件验证记录见 [archive/](archive/)。
+
+这里也保留了统一 IM 早期微信回复、输入状态和媒体交付的验证记录，以及 [GitHub Workspace 0.3.7](archive/github-workspace-0.3.7.md) 的加密恢复复验。

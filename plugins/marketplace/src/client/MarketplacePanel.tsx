@@ -50,7 +50,7 @@ export function MarketplacePanel({ remote, t }: Props): ReactNode {
   useEffect(() => () => { connecting.current?.abort() }, [])
 
   const ready = state?.host === 'github' || state?.oauthConfigured === true
-  const enteredHost = repositoryHost(repositoryUrl)
+  const enteredHost = repositoryHost(repositoryUrl, state?.gongfengBaseUrl)
   const rows = useMemo(() => pluginRows(catalog?.plugins ?? [], state?.installed ?? []), [catalog, state])
   const updates = useMemo(() => rows.filter(row => row.updateAvailable), [rows])
   const visible = useMemo(() => visibleRows(rows, query, filter), [filter, query, rows])

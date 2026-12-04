@@ -39,7 +39,7 @@ async function digestTree(repo, paths, extra) {
 }
 
 export async function installationDigests(repo, desktop, runtimeDigest, port = process.env.DSH_APP_PORT ?? '3080', signingEnv = process.env) {
-  const launcherDigest = await digestTree(repo, ['scripts/launch.mjs', 'scripts/process.mjs', 'scripts/dhp.mjs', 'scripts/dhp-command.mjs', 'scripts/dhp-recover.sh'], {})
+  const launcherDigest = await digestTree(repo, ['scripts/launch.mjs', 'scripts/process.mjs', 'scripts/dhp.mjs', 'scripts/dhp-command.mjs', 'scripts/dhp-recover.sh', 'scripts/sync-release-checkout.sh'], {})
   const appDigest = desktop ? await digestTree(repo, ['apps/macos/Sources', 'apps/macos/Control', 'apps/macos/Share', 'apps/macos/Resources', 'apps/macos/launcher',
     'apps/macos/build.mjs', 'apps/macos/share-build.mjs', 'apps/macos/build-options.mjs', 'apps/macos/build-output.mjs', 'apps/macos/package.json',
     'apps/macos/LICENSE', 'runtime/node-release.sha256'], { runtimeDigest, port, arch: process.arch, signing: signingEnv.CODESIGN_IDENTITY ?? '-', shareTeam: signingEnv.DSH_SHARE_TEAM_ID ?? null }) : null
@@ -138,7 +138,9 @@ export async function updateInstallation({ root, repo, state, release, nodeExecu
     !integrity?.app || integrity.app !== await treeDigest(join(root, oldApp.app)))
   const launcherChanged = nodeChanged || runtimeChanged || state.launcherDigest !== digests.launcherDigest ||
     JSON.stringify(integrity?.launchers) !== JSON.stringify(await launcherIntegrity(root))
-  const pluginsChanged = marketplace || await homeProfileNeedsUpdate({ home: env.DSH_HOME, repo, release })
+  const pluginsChanged = marketplace || (!runtimeChanged && await homeProfileNeedsUpdate({
+    home: env.DSH_HOME, repo, release, runtime: join(root, 'runtime'),
+  }))
   if (!runtimeChanged && !appChanged && !launcherChanged && !pluginsChanged && state.schemaVersion === 2) return false
   await assertIdle(root)
   const stageName = '.update-' + randomUUID(), stage = join(root, stageName), next = join(stage, 'next')

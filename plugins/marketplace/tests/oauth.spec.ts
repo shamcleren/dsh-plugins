@@ -7,6 +7,18 @@ const credentials = {} as CredentialProvider
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('GongfengOAuthController', () => {
+  it('restricts custom OAuth requests to the origin explicitly supplied by the Host', () => {
+    const origin = 'https://code.company.example/'
+    expect(validateOAuthBaseUrl(origin, origin).origin).toBe('https://code.company.example')
+    expect(() => validateOAuthBaseUrl('https://other.company.example/', origin)).toThrow()
+    const controller = new GongfengOAuthController(credentials, async () => undefined)
+    const flow = controller.begin({ baseUrl: origin, trustedOrigin: origin,
+      clientId: 'fixture-client', redirectUri: 'http://127.0.0.1:3080/oauth/gongfeng/callback',
+      accessTokenRef: 'fixture-access', refreshTokenRef: 'fixture-refresh' })
+    expect(new URL(flow.authorizationUrl).origin).toBe('https://code.company.example')
+    controller.dispose()
+  })
+
   it('builds unique S256 authorization requests without a client secret', () => {
     const controller = new GongfengOAuthController(credentials, async () => undefined)
     const config = {

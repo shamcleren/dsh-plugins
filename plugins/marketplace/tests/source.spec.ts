@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest'
-import { parseRepositoryUrl } from '../src/source.ts'
+import { parseRepositoryUrl, repositoryHost, DEFAULT_REPOSITORY_URL } from '../src/source.ts'
+
+it('uses the public development repository by default and recognizes only the configured Gongfeng origin', () => {
+  expect(DEFAULT_REPOSITORY_URL).toBe('https://github.com/shamcleren/dsh-plugins')
+  const origin = 'https://code.company.example/'
+  expect(parseRepositoryUrl(origin + 'team/plugins.git', origin)).toMatchObject({ host: 'gongfeng', baseUrl: origin, repository: 'team/plugins' })
+  expect(repositoryHost(origin + 'team/plugins', origin)).toBe('gongfeng')
+  expect(() => parseRepositoryUrl('https://other.company.example/team/plugins', origin)).toThrow()
+  expect(() => parseRepositoryUrl(origin + 'team/plugins')).toThrow()
+})
 
 it.each(['https://gitlab.example.com/shamcleren/dsh-plugin', ' https://gitlab.example.com/shamcleren/dsh-plugin.git/ '])('normalizes one Gongfeng repository URL: %s', value => {
   expect(parseRepositoryUrl(value)).toEqual({ host: 'gongfeng', baseUrl: 'https://gitlab.example.com/', repository: 'shamcleren/dsh-plugin', repositoryUrl: 'https://gitlab.example.com/shamcleren/dsh-plugin' })

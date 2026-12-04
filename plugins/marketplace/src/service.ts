@@ -25,7 +25,7 @@ import { GongfengOAuthController, type GongfengOAuthConfig } from './oauth.ts'
 import { OAuthCallbackListener, OAUTH_REDIRECT_URI } from './oauth-callback.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { githubFile, githubReleaseAsset, githubRepository } from './github.ts'
-import { parseRepositoryUrl } from './source.ts'
+import { GITHUB_ORIGIN, GONGFENG_ORIGIN, gongfengOrigin, parseRepositoryUrl } from './source.ts'
 import { parseRepositoryFilePointer } from './repository-file.ts'
 import type {
   InstalledMarketplacePlugin,
@@ -59,6 +59,8 @@ const MAX_CATALOG_BYTES = 2 * 1024 * 1024
 export interface Config {
   /** Gongfeng API base URL. */
   baseUrl?: string
+  /** Explicit Gongfeng OAuth origin; legacy source origins are retained on migration. */
+  gongfengBaseUrl?: string
   /** Single trusted namespace/repository source. */
   repository?: string
   /** Branch, tag, or commit used for the catalog and artifacts. */
@@ -81,6 +83,7 @@ export interface Config {
 
 interface ResolvedConfig {
   baseUrl: string
+  gongfengBaseUrl: string
   repository: string
   ref: string
   catalogPath: string
@@ -110,8 +113,10 @@ function resolveConfig(config: Config): ResolvedConfig {
   if (!Number.isSafeInteger(maxArtifactBytes) || maxArtifactBytes <= 0) {
     throw new TypeError('marketplace: maxArtifactBytes must be a positive safe integer')
   }
+  const baseUrl = config.baseUrl ?? DEFAULT_BASE_URL
   return {
-    baseUrl: config.baseUrl ?? DEFAULT_BASE_URL,
+    baseUrl,
+    gongfengBaseUrl: gongfengOrigin(config.gongfengBaseUrl ?? (new URL(baseUrl).origin === new URL(GITHUB_ORIGIN).origin ? GONGFENG_ORIGIN : baseUrl)),
     repository: config.repository ?? DEFAULT_REPOSITORY,
     ref: config.ref ?? DEFAULT_REF,
     catalogPath: config.catalogPath ?? DEFAULT_CATALOG_PATH,
@@ -123,8 +128,8 @@ function resolveConfig(config: Config): ResolvedConfig {
   }
 }
 
-function validateSource(baseUrl: string, repository: string, ref: string): void {
-  parseRepositoryUrl(new URL(repository, baseUrl).href)
+function validateSource(baseUrl: string, repository: string, ref: string, trustedOrigin: string): void {
+  parseRepositoryUrl(new URL(repository, baseUrl).href, trustedOrigin)
   if (ref.trim() === '' || /[\u0000-\u001f]/u.test(ref)) throw new Error('marketplace ref is invalid')
 }
 
@@ -142,6 +147,7 @@ export class MarketplaceService extends Service {
   static inject = ['credentials', 'webServer', 'profileContext', 'pluginManager']
   static Config = z.object({
     baseUrl: z.string().default(DEFAULT_BASE_URL),
+    gongfengBaseUrl: z.string(),
     repository: z.string().default(DEFAULT_REPOSITORY),
     ref: z.string().default(DEFAULT_REF),
     catalogPath: z.string().default(DEFAULT_CATALOG_PATH),
@@ -209,10 +215,11 @@ export class MarketplaceService extends Service {
     const oauthCredential = await this.ctx.credentials.describe(credentialRef(config.oauthAccessTokenRef))
     return {
       baseUrl: config.baseUrl,
+      gongfengBaseUrl: config.gongfengBaseUrl,
       repository: config.repository,
       ref: config.ref,
       repositoryUrl: new URL(config.repository, config.baseUrl).href,
-      host: parseRepositoryUrl(new URL(config.repository, config.baseUrl).href).host,
+      host: parseRepositoryUrl(new URL(config.repository, config.baseUrl).href, config.gongfengBaseUrl).host,
       oauthConfigured: oauthCredential.configured,
       nativeRestartAvailable: process.env.DSH_NATIVE_APP === '1',
       installed: await this.installed(),
@@ -225,7 +232,7 @@ export class MarketplaceService extends Service {
    * @returns Authorization URL and polling identity.
    */
   async beginOAuth(request: MarketplaceOAuthRequest): Promise<MarketplaceOAuthStart> {
-    const source = parseRepositoryUrl(request.repositoryUrl)
+    const source = parseRepositoryUrl(request.repositoryUrl, this.current().gongfengBaseUrl)
     if (source.host !== 'gongfeng') throw new Error('A public GitHub repository connects without OAuth')
     if (this.ctx.webServer.port !== Number(new URL(OAUTH_REDIRECT_URI).port)) await this.callbackListener.start()
     return this.oauth.begin(this.oauthConfig({ ...this.current(), baseUrl: source.baseUrl }))
@@ -242,12 +249,13 @@ export class MarketplaceService extends Service {
 
   /** Save one authorized repository, resolving its default branch without listing unrelated projects. */
   async configure(request: MarketplaceConfigureRequest): Promise<MarketplaceState> {
-    const source = parseRepositoryUrl(request.repositoryUrl)
+    const current = this.current()
+    const source = parseRepositoryUrl(request.repositoryUrl, current.gongfengBaseUrl)
     const scope = this.settings
     if (scope === undefined) throw new Error('marketplace settings are unavailable')
     if (source.host === 'github') {
-      const project = await githubRepository(source.repository)
-      await scope.update(name, { baseUrl: source.baseUrl, repository: source.repository, ref: project.defaultBranch })
+      const project = await githubRepository(source.repository, current.catalogPath)
+      await scope.update(name, { baseUrl: source.baseUrl, gongfengBaseUrl: current.gongfengBaseUrl, repository: source.repository, ref: project.defaultBranch })
       return await this.state()
     }
     const project = await this.oauth.repository(this.oauthConfig({ ...this.current(), baseUrl: source.baseUrl }), source.repository)
@@ -262,7 +270,7 @@ export class MarketplaceService extends Service {
    */
   async catalog(): Promise<MarketplaceCatalogView> {
     const config = this.current()
-    validateSource(config.baseUrl, config.repository, config.ref)
+    validateSource(config.baseUrl, config.repository, config.ref, config.gongfengBaseUrl)
     const cacheRequest = await this.catalogCacheRequest(config)
     return await readMarketplaceCatalogCache(cacheRequest)
       ?? await this.fetchCatalog(config, cacheRequest)
@@ -274,7 +282,7 @@ export class MarketplaceService extends Service {
    */
   async refreshCatalog(): Promise<MarketplaceCatalogView> {
     const config = this.current()
-    validateSource(config.baseUrl, config.repository, config.ref)
+    validateSource(config.baseUrl, config.repository, config.ref, config.gongfengBaseUrl)
     return await this.fetchCatalog(config, await this.catalogCacheRequest(config))
   }
 
@@ -324,7 +332,7 @@ export class MarketplaceService extends Service {
   }
 
   private async repositoryFile(config: ResolvedConfig, path: string, maxBytes: number): Promise<Buffer> {
-    const source = parseRepositoryUrl(new URL(config.repository, config.baseUrl).href)
+    const source = parseRepositoryUrl(new URL(config.repository, config.baseUrl).href, config.gongfengBaseUrl)
     if (source.host === 'github') return githubFile(source.repository, path, config.ref, maxBytes)
     const pointer = parseRepositoryFilePointer(await this.oauth.repositoryFile({
       config: this.oauthConfig(config), repository: config.repository, path, ref: config.ref,
@@ -365,6 +373,7 @@ export class MarketplaceService extends Service {
   private oauthConfig(config: ResolvedConfig): GongfengOAuthConfig {
     return {
       baseUrl: config.baseUrl,
+      trustedOrigin: config.gongfengBaseUrl,
       clientId: config.oauthClientId,
       redirectUri: OAUTH_REDIRECT_URI,
       accessTokenRef: config.oauthAccessTokenRef,
@@ -378,7 +387,7 @@ export class MarketplaceService extends Service {
     const destination = join(cache, `${plugin.artifact.sha256}.tgz`)
     const existing = await optionalFile(destination)
     if (existing !== undefined && this.matchesArtifact(existing, plugin)) return destination
-    const source = parseRepositoryUrl(new URL(config.repository, config.baseUrl).href)
+    const source = parseRepositoryUrl(new URL(config.repository, config.baseUrl).href, config.gongfengBaseUrl)
     const bytes = source.host === 'github' && plugin.artifact.url !== undefined
       ? await githubReleaseAsset(source.repository, plugin.artifact.url, config.maxArtifactBytes)
       : plugin.artifact.path !== undefined

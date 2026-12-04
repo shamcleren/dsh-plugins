@@ -38,6 +38,32 @@ it('refuses a redirect away from GitHub and a private repository', async () => {
   await expect(githubFile('shamcleren/private', 'marketplace.json', 'main', 1024)).rejects.toThrow(/not publicly readable/)
 })
 
+it.each([403, 429])('reads a public catalog through raw HEAD when REST returns %s without sending credentials', async status => {
+  const catalog = Buffer.from('{"schemaVersion":1,"plugins":[]}')
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(new Headers(init?.headers).has('authorization')).toBe(false)
+    expect(new Headers(init?.headers).has('oauth-token')).toBe(false)
+    if (new URL(String(input)).host === 'api.github.com') return json({}, status)
+    expect(String(input)).toBe('https://raw.githubusercontent.com/shamcleren/dsh-plugins/HEAD/marketplace.json')
+    return new Response(catalog)
+  })
+  vi.stubGlobal('fetch', fetch)
+  await expect(githubRepository('shamcleren/dsh-plugins')).resolves.toEqual({ defaultBranch: 'HEAD' })
+  await expect(githubFile('shamcleren/dsh-plugins', 'marketplace.json', 'HEAD', 1024)).resolves.toEqual(catalog)
+  expect(fetch).toHaveBeenCalledTimes(4)
+})
+
+it('keeps raw fallback bounded and refuses its redirects and inaccessible catalogs', async () => {
+  const raw = vi.fn(async () => new Response('oversized'))
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+    new URL(String(input)).host === 'api.github.com' ? json({}, 403) : raw()))
+  await expect(githubFile('owner/repo', 'archive.tgz', 'main', 2)).rejects.toThrow(/byte limit/)
+  raw.mockImplementation(async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/archive' } }))
+  await expect(githubFile('owner/repo', 'archive.tgz', 'main', 1024)).rejects.toThrow(/refused a GitHub address/)
+  raw.mockImplementation(async () => new Response(null, { status: 404 }))
+  await expect(githubRepository('owner/private')).rejects.toMatchObject({ code: 'github-not-public' })
+})
+
 it('downloads same-repository GitHub release assets via allowlisted redirects and rejects foreign targets', async () => {
   const payload = Buffer.from('tarball-bytes')
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

@@ -23,9 +23,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export const name = '@shamcleren/dsh-plugin-marketplace'
 export const inject = ['slots', 'locale', 'connection']
 
-function unwrap<T>(response: Promise<RpcResponse<unknown>>): Promise<T> {
+const errorKeys: Record<string, LocaleKey> = {
+  'source-invalid': 'sourceInvalid', 'source-untrusted': 'sourceUntrusted',
+  'github-rate-limit': 'githubRateLimit', 'github-not-public': 'githubNotPublic', 'github-unavailable': 'githubUnavailable',
+}
+
+function unwrap<T>(response: Promise<RpcResponse<unknown>>, t: (key: LocaleKey) => string): Promise<T> {
   return response.then((result) => {
     if (result.ok) return result.value as T
+    const key = errorKeys[result.error.code]
+    if (key !== undefined) throw new Error(t(key))
     throw new Error(`${result.error.code}: ${result.error.message}`)
   })
 }
@@ -36,7 +43,7 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(namespace)
   const connection = ctx.get('connection') as ConnectionHandle
   const call = <T>(endpoint: string, payload: unknown = {}): Promise<T> =>
-    unwrap<T>(connection.rpc.call('/trusted-marketplace', endpoint, payload))
+    unwrap<T>(connection.rpc.call('/trusted-marketplace', endpoint, payload), t)
   const remote: MarketplaceRemote = {
     state: () => call('state'),
     catalog: () => call('catalog'),

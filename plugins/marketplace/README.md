@@ -24,7 +24,9 @@ Installed packages are upgraded outside the running Host: exit DSH, run `dhp upd
 
 ## Source connection
 
-Enter one repository home URL. `https://gitlab.example.com/group/project` uses the bundled Gongfeng OAuth application, PKCE, and the registered loopback callback `http://127.0.0.1:3080/oauth/gongfeng/callback`. `https://github.com/owner/repo` is read as a public repository: the default branch, catalog, and artifacts come from GitHub's public content hosts, with no OAuth and no Gongfeng token. A `.git` suffix is accepted. Other hosts, file paths, and private GitHub repositories are rejected. Redirects may stay only on `api.github.com`, `raw.githubusercontent.com`, and `objects.githubusercontent.com`.
+Enter one repository home URL. The default is `https://github.com/shamcleren/dsh-plugins`. A Gongfeng repository uses the Host-configured `gongfengBaseUrl`, the bundled OAuth application, PKCE, and the registered loopback callback `http://127.0.0.1:3080/oauth/gongfeng/callback`. Existing non-GitHub `baseUrl` settings supply that trusted origin on upgrade; switching to GitHub retains it for later reconnection. A new Gongfeng origin must be explicitly configured in the plugin settings before the repository form can use it. Its OAuth application must be registered for that server.
+
+`https://github.com/owner/repo` is read as a public repository without OAuth or a Gongfeng token. If unauthenticated REST requests are rate limited, the plugin verifies the catalog through GitHub's raw `HEAD` content and reads files from the same public host. `HEAD` follows the default branch. Downloads retain byte caps and catalog artifact size/SHA-256 verification. A `.git` suffix is accepted. Unconfigured origins, file paths, and private GitHub repositories are rejected. Redirects may stay only on `api.github.com`, `raw.githubusercontent.com`, and `objects.githubusercontent.com`.
 
 When DSH runs on another port, a temporary loopback listener owns port 3080 only during authorization, then releases it on completion, timeout, or unload. If another process owns 3080, login fails with an actionable message; it never terminates or redirects through that process.
 
@@ -48,7 +50,7 @@ The plugin adds no model-facing prompt sections or tools. It changes the Host co
 
 `pnpm check` runs Host and browser type checks, tests for catalog validation, repository responses, OAuth state and refresh behavior, command bounds, cache integrity, view filters, and RPC validation, then builds both artifacts. Integration verification installs the tarball into an isolated official Web profile and checks that the settings tab reads its installed package list. Live Gongfeng authorization and private artifact installation require an authorized account.
 
-Invalid RPC requests return `bad-request` with structured validation issues, including an empty issue list for unknown operations; internal failures return bounded diagnostics without exposing credential values.
+Invalid RPC requests return `bad-request` with structured validation issues, including an empty issue list for unknown operations. Unsupported sources, inaccessible public files, network failures and GitHub rate limits have stable codes and localized repair instructions; unrecognized internal failures retain a generic message without exposing credential values.
 
 The release smoke accepts `--desktop-app=/path/to/DeepSeek Harness.app`. For the native macOS shell it runs the App's bundled Node and official DSH runtime in an isolated Web profile; for the official Electron Desktop it uses the Desktop Host entry and profile. This does not automate the native window. Its marketplace check verifies the active installed list and performs real package operations from a local verified artifact. No real repository credentials or user profiles are used.
 

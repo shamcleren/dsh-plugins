@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { backupLegacySettings, legacyPresetPatch, checkCredentials, verifyProfilePeers, homeProfileNeedsUpdate, lockDshHome, prepareHomeProfile, publishHomeProfile, recoverHomeProfile, discardHomeProfile, stabilizeProfileLock } from '../home-compatibility.mjs'
+import { backupLegacySettings, legacyPresetPatch, checkCredentials, verifyProfilePeers, homeProfileNeedsUpdate, homeProfileUpdates, lockDshHome, prepareHomeProfile, publishHomeProfile, recoverHomeProfile, discardHomeProfile, stabilizeProfileLock } from '../home-compatibility.mjs'
 import { releaseInfo } from '../bootstrap.mjs'
 import { fakeInstall } from './installer-fixture.mjs'
 const repo = fileURLToPath(new URL('../../', import.meta.url)), runtime = join(repo, 'runtime')
@@ -176,8 +176,8 @@ async function upgrade(t, prepare = async () => {}) {
   const f = await fixture(t), profile = join(f.home, 'profiles/web'), catalog = JSON.parse(await readFile(join(repo, 'marketplace.json')))
   const entry = catalog.plugins.find(item => item.id === 'im')
   await mkdir(join(profile, 'node_modules', entry.package), { recursive: true })
-  await writeFile(join(profile, 'node_modules', entry.package, 'package.json'), JSON.stringify({ name: entry.package, version: '0.4.0', peerDependencies: { '@deepseek-ai/dsh-session': '0.1.0-rc.8' } }))
-  const original = JSON.stringify({ name: 'existing-profile', dependencies: { [entry.package]: '0.4.0' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', entry.package, '@deepseek-ai/dsh-web-app'] } } })
+  await writeFile(join(profile, 'node_modules', entry.package, 'package.json'), JSON.stringify({ name: entry.package, version: '0.1.0', peerDependencies: { '@deepseek-ai/dsh-session': '0.1.0-rc.8' } }))
+  const original = JSON.stringify({ name: 'existing-profile', dependencies: { [entry.package]: '0.1.0' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', entry.package, '@deepseek-ai/dsh-web-app'] } } })
   await writeFile(join(profile, 'package.json'), original)
   await writeFile(join(profile, 'cordis.yml'), '- id: user-owned\n  disabled: true\n')
   await mkdir(join(profile, '.plugin-manager/logs'), { recursive: true })
@@ -255,7 +255,7 @@ test('repository source links are replaced by the catalog release even at the sa
   await symlink(source, join(profile, 'node_modules', entry.package))
   await writeFile(join(profile, 'package.json'), JSON.stringify({ dependencies: { [entry.package]: 'link:' + source }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', entry.package, '@deepseek-ai/dsh-web-app'] } } }))
   const release = await releaseInfo(repo)
-  assert.equal(await homeProfileNeedsUpdate({ home: f.home, repo, release }), true)
+  assert.equal(await homeProfileNeedsUpdate({ home: f.home, repo, release, runtime }), true)
   const transaction = await prepareHomeProfile({ ...f, repo, runtime, release, nodeExecutable: process.execPath, env: { PATH: process.env.PATH }, execute: fakeInstall, log() {} })
   await publishHomeProfile(transaction)
   await recoverHomeProfile({ ...f, runtimeDigest: release.runtimeDigest, ready: true })
@@ -263,7 +263,26 @@ test('repository source links are replaced by the catalog release even at the sa
   assert.match(next.dependencies[entry.package], new RegExp(entry.artifact.sha256 + '\\.tgz$'))
   assert.equal((await lstat(join(profile, 'node_modules', entry.package))).isSymbolicLink(), false)
   assert.deepEqual(await readFile(join(source, 'package.json')), sourceManifest)
-  assert.equal(await homeProfileNeedsUpdate({ home: f.home, repo, release }), false)
+  assert.equal(await homeProfileNeedsUpdate({ home: f.home, repo, release, runtime }), false)
+})
+
+test('catalog update upgrades older plugins and keeps newer installed releases', async t => {
+  const f = await fixture(t)
+  const profile = join(f.home, 'profiles/web')
+  const catalog = JSON.parse(await readFile(join(repo, 'marketplace.json')))
+  const versions = { im: '0.0.1', 'wecom-tools': '9.0.0-rc.1' }
+  const dependencies = {}
+  for (const [id, version] of Object.entries(versions)) {
+    const entry = catalog.plugins.find(entry => entry.id === id)
+    const installed = join(profile, 'node_modules', entry.package)
+    await mkdir(installed, { recursive: true })
+    await writeFile(join(installed, 'package.json'), JSON.stringify({ name: entry.package, version }))
+    dependencies[entry.package] = version
+  }
+  await writeFile(join(profile, 'package.json'), JSON.stringify({ dependencies }))
+  const release = await releaseInfo(repo)
+  const updates = await homeProfileUpdates({ home: f.home, repo, release, runtime })
+  assert.deepEqual(updates.map(({ id, current }) => [id, current]), [['im', '0.0.1']])
 })
 
 test('interrupted runtime publication restores the previous compatible profile', async t => {
@@ -271,7 +290,7 @@ test('interrupted runtime publication restores the previous compatible profile',
   await publishHomeProfile(f.transaction)
   await recoverHomeProfile({ ...f, runtimeDigest: 'old-runtime', ready: true })
   assert.equal(await readFile(join(f.profile, 'package.json'), 'utf8'), f.original)
-  assert.equal(JSON.parse(await readFile(join(f.profile, 'node_modules', f.entry.package, 'package.json'))).version, '0.4.0')
+  assert.equal(JSON.parse(await readFile(join(f.profile, 'node_modules', f.entry.package, 'package.json'))).version, '0.1.0')
 })
 
 test('edits during staging are rejected and not overwritten by cleanup', async t => {
@@ -288,7 +307,7 @@ for (const committed of [false, true]) test('same-runtime profile recovery check
   await publishHomeProfile(f.transaction)
   await recoverHomeProfile({ ...f, runtimeDigest: f.release.runtimeDigest, profileUpdateId: committed ? '.update-fixture' : '.update-previous', ready: true })
   const current = JSON.parse(await readFile(join(f.profile, 'node_modules', f.entry.package, 'package.json')))
-  assert.equal(current.version, committed ? f.entry.version : '0.4.0')
+  assert.equal(current.version, committed ? f.entry.version : '0.1.0')
 })
 
 test('retired plugins are removed through the staged official CLI while unknown packages and data remain', async t => {
@@ -300,7 +319,7 @@ test('retired plugins are removed through the staged official CLI while unknown 
   const patch = '- id: retained-settings\n  config:\n    value: keep\n'
   await writeFile(join(profile, 'cordis.patch.yml'), patch)
   const release = await releaseInfo(repo)
-  assert.equal(await homeProfileNeedsUpdate({ home: f.home, repo, release }), true)
+  assert.equal(await homeProfileNeedsUpdate({ home: f.home, repo, release, runtime }), true)
   const calls = []
   const transaction = await prepareHomeProfile({ ...f, repo, runtime, release, nodeExecutable: process.execPath, env: { PATH: process.env.PATH },
     execute: async (...args) => { calls.push(args[1]); await fakeInstall(...args) }, log() {} })
@@ -312,7 +331,7 @@ test('retired plugins are removed through the staged official CLI while unknown 
   assert.equal(manifest.dependencies[retired], undefined)
   assert.equal(manifest.dependencies[retained], '1.0.0')
   assert.equal(await readFile(join(profile, 'cordis.patch.yml'), 'utf8'), patch)
-  assert.equal(await homeProfileNeedsUpdate({ home: f.home, repo, release }), false)
+  assert.equal(await homeProfileNeedsUpdate({ home: f.home, repo, release, runtime }), false)
 })
 
 test('legacy preset migration composes with IM replacement instead of restoring the original patch', async t => {

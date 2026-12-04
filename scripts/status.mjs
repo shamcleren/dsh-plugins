@@ -14,7 +14,7 @@ async function installedVersion(path) {
 
 export async function reportUpdates({ installation, app, repo = repositoryRoot, log = console.log }) {
   const { root, dshHome, desktop } = installation
-  log('Update target: repository-pinned release (offline; not upstream latest)')
+  log('Update preview: current checkout’s pinned release (offline)')
   try {
     for (const path of [join(root, '.bootstrap.lock'), join(root, '.update-transaction.json'), join(dshHome, '.dhp-profile-update.json')]) {
       if (await optionalStat(path)) {
@@ -40,7 +40,7 @@ export async function reportUpdates({ installation, app, repo = repositoryRoot, 
         (!app || app.version !== target || state.appDigest !== digests.appDigest ? ' [rebuild pending]' : ' [aligned]'))
     }
     log('Launchers: ' + (runtimeChanged || state.launcherDigest !== digests.launcherDigest ? 'refresh pending' : 'aligned'))
-    const plugins = await homeProfileUpdates({ home: dshHome, repo, release })
+    const plugins = await homeProfileUpdates({ home: dshHome, repo, release, runtime: join(root, 'runtime') })
     log('Catalog plugins: ' + (plugins.length ? plugins.length + ' pending' : 'no pending version replacements'))
     for (const plugin of plugins) log('  ' + plugin.id + ': ' + plugin.current + ' -> ' + plugin.target + (plugin.source ? ' [source link -> release package]' : ''))
     log('Preview only: third-party plugins, full integrity and compatibility checks are deferred to dhp update.')

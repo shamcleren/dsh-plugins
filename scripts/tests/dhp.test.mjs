@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,6 +30,58 @@ test('Make exposes only init and help, with daily commands documented as dhp', (
     cwd: repository, encoding: 'utf8', timeout: 5000,
   })
   assert.notEqual(removed.status, 0)
+})
+
+test('official checkout update follows main and preserves local work', async t => {
+  const scratch = await mkdtemp(join(tmpdir(), 'dhp-release-checkout-'))
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  const upstream = join(scratch, 'upstream'), local = join(scratch, 'local'), bin = join(scratch, 'bin')
+  const realGit = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  const git = (cwd, ...args) => execFileSync(realGit, ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  await mkdir(upstream)
+  await mkdir(bin)
+  git(upstream, 'init', '--initial-branch', 'main')
+  for (const [key, value] of [['user.name', 'Fixture'], ['user.email', 'fixture@example.com'], ['commit.gpgsign', 'false']]) git(upstream, 'config', key, value)
+  await writeFile(join(upstream, 'release.txt'), 'old')
+  git(upstream, 'add', 'release.txt')
+  git(upstream, 'commit', '-m', 'Old release')
+  git(scratch, 'clone', upstream, local)
+  await writeFile(join(upstream, 'release.txt'), 'new')
+  git(upstream, 'commit', '-am', 'New release')
+  // Only the origin identity is simulated. The rest of the workflow uses Git
+  // against the disposable repository, so it never contacts a remote service.
+  await writeFile(join(bin, 'git'), [
+    '#!/bin/sh',
+    'if [ "$3 $4 $5" = "remote get-url origin" ]; then printf "%s\n" "$FIXTURE_ORIGIN"; exit 0; fi',
+    'exec "$FIXTURE_GIT" "$@"',
+    '',
+  ].join('\n'), { mode: 0o700 })
+  const update = origin => spawnSync('/bin/sh', [join(repository, 'scripts/sync-release-checkout.sh'), local], {
+    env: { ...process.env, PATH: bin + ':' + process.env.PATH, FIXTURE_GIT: realGit, FIXTURE_ORIGIN: origin },
+    encoding: 'utf8',
+  })
+  const official = 'https://github.com/shamcleren/dsh-plugins.git'
+  assert.equal(update('https://example.com/fork.git').status, 0)
+  assert.equal(await readFile(join(local, 'release.txt'), 'utf8'), 'old')
+  await writeFile(join(local, 'draft.txt'), 'save me')
+  const dirty = update(official)
+  assert.equal(dirty.status, 1, dirty.stderr)
+  assert.match(dirty.stderr, /no local changes/)
+  assert.equal(await readFile(join(local, 'draft.txt'), 'utf8'), 'save me')
+  assert.equal(await readFile(join(local, 'release.txt'), 'utf8'), 'old')
+  await rm(join(local, 'draft.txt'))
+  git(local, 'switch', '--detach')
+  assert.match(update(official).stderr, /on main/)
+  git(local, 'switch', 'main')
+  const advanced = update(official)
+  assert.equal(advanced.status, 0, advanced.stderr)
+  assert.equal(git(local, 'rev-parse', 'HEAD'), git(upstream, 'rev-parse', 'HEAD'))
+  assert.equal(await readFile(join(local, 'release.txt'), 'utf8'), 'new')
+  git(local, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', '-c', 'commit.gpgsign=false',
+    'commit', '--allow-empty', '-m', 'Local commit')
+  const localHead = git(local, 'rev-parse', 'HEAD')
+  assert.match(update(official).stderr, /commits outside GitHub main/)
+  assert.equal(git(local, 'rev-parse', 'HEAD'), localHead)
 })
 
 test('listOwnedProcesses ignores other directories and non-DSH commands', async () => {
@@ -195,9 +247,9 @@ test('update delegates option recovery to bootstrap even when the old launcher i
   await runDhp(['--dir', f.directory, 'update', '--rebuild'], {
     repo, execute: async (...args) => { calls.push(args) },
   })
-  assert.equal(calls[0][0], process.execPath)
-  assert.deepEqual(calls[0][1], [
-    join(repo, 'scripts/bootstrap.mjs'), '--dir', f.directory, '--rebuild-app',
+  assert.deepEqual(calls.map(([command, args]) => [command, args]), [
+    ['/bin/sh', [join(repo, 'scripts/sync-release-checkout.sh'), repo]],
+    [process.execPath, [join(repo, 'scripts/bootstrap.mjs'), '--dir', f.directory, '--rebuild-app']],
   ])
 })
 
@@ -275,6 +327,7 @@ async function statusFixture(t) {
   const runtime = join(f.directory, 'runtime/node_modules/@deepseek-ai/dsh')
   await mkdir(runtime, { recursive: true })
   await writeFile(join(runtime, 'package.json'), JSON.stringify({ version: release.dshVersion }))
+  await symlink(join(repository, 'runtime/node_modules/semver'), join(f.directory, 'runtime/node_modules/semver'))
   return { ...f, release, runtime, marker }
 }
 
@@ -296,7 +349,7 @@ test('status reports aligned pinned versions without modifying installation stat
   assert.ok(output.includes('DSH: ' + f.release.dshVersion + ' -> ' + f.release.dshVersion + ' [aligned]'))
   assert.match(output, /Launchers: aligned/)
   assert.match(output, /Catalog plugins: no pending version replacements/)
-  assert.match(output, /not upstream latest/)
+  assert.match(output, /current checkout’s pinned release/)
   assert.equal(await readFile(f.marker, 'utf8'), before)
 })
 

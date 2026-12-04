@@ -134,6 +134,7 @@ export async function runDhp(argv, hooks = {}) {
     const flags = rest.slice(1)
     if (flags.some(flag => flag !== '--rebuild')) throw new Error('Usage: dhp update [--rebuild]')
     const execute = hooks.execute ?? run
+    await execute('/bin/sh', [join(repo, 'scripts/sync-release-checkout.sh'), repo], { cwd: repo })
     await execute(process.execPath, [
       join(repo, 'scripts/bootstrap.mjs'), '--dir', directory,
       ...(flags.includes('--rebuild') ? ['--rebuild-app'] : []),

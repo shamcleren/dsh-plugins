@@ -1,7 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createMarketplaceRpcHandler } from '../src/rpc.ts'
+import { MarketplaceError } from '../src/errors.ts'
 
 describe('Marketplace RPC', () => {
+  it('returns safe source diagnostics while keeping unrecognized failures private', async () => {
+    const state = vi.fn(async () => { throw new MarketplaceError('github-not-public', 'GitHub repository or file is not publicly readable') })
+    const handler = createMarketplaceRpcHandler({ state } as never, vi.fn())
+    const signal = new AbortController().signal
+    expect(await handler('state', {}, signal)).toMatchObject({ ok: false, error: { code: 'github-not-public' } })
+    state.mockRejectedValueOnce(new Error('fixture-private-secret'))
+    expect(JSON.stringify(await handler('state', {}, signal))).not.toContain('fixture-private-secret')
+  })
+
   it('returns an actionable upgrade status for an already installed plugin', async () => {
     const report = vi.fn()
     const handler = createMarketplaceRpcHandler({ add: vi.fn(async () => { throw new Error('marketplace-update-offline') }) } as never, report)

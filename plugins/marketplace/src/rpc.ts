@@ -2,6 +2,7 @@
 import type { ConnectionRpcHandler } from '@deepseek-ai/dsh-client-connection'
 import { z } from 'zod'
 import type MarketplaceService from './service.ts'
+import { MarketplaceError } from './errors.ts'
 
 type BrowserService = Pick<MarketplaceService, 'state' | 'catalog' | 'refreshCatalog' | 'configure' | 'add' | 'deletePackage' | 'beginOAuth' | 'oauthStatus'>
 const empty = z.strictObject({})
@@ -30,6 +31,7 @@ export function createMarketplaceRpcHandler(service: BrowserService, report: (er
         ok: false, error: { code: 'update-offline', message: error.message, details: {} },
       }
       report(error)
+      if (error instanceof MarketplaceError) return { ok: false, error: { code: error.code, message: error.message, details: {} } }
       if (error instanceof z.ZodError) return { ok: false, error: {
         code: 'bad-request', message: 'Invalid Marketplace request', details: { issues: error.issues },
       } }

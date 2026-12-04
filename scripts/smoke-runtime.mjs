@@ -179,7 +179,24 @@ try {
   await writeFile(join(home, 'settings.yaml'), 'desktop-pet:\n  petSize: 120\nsecurity-scan:\n  gitleaksPath: /nonexistent/legacy-gitleaks\n')
   const probe = join(scratch, 'probe.mjs')
   const requiredTools = ['wechat_recipients', 'wechat_notify', 'wechat_notification_status', 'wechat_notification_cancel', 'dsh_security_scan_record_repair_delivery', 'dsh_security_scan_repair_rescan', 'dsh_security_scan_findings', 'dsh_security_scan_exclude_findings', 'dsh_security_scan_start', 'dsh_security_scan_status', 'dsh_security_scan_rules', 'dsh_security_scan_audit', 'dsh_security_scan_reports', 'dsh_security_scan_read_evidence', 'dsh_security_scan_review_report']
-  await writeFile(probe, `import { writeFile } from 'node:fs/promises'; export const inject = ['connection', 'webServer', 'skills', 'tools', 'llm']; export function apply(ctx) { ctx.inject(['wechatPush'], async ctx => { await writeFile(${JSON.stringify(ready)}, JSON.stringify({skills: (await ctx.skills.list()).map(item => item.name), missingTools: ${JSON.stringify(requiredTools)}.filter(name => !ctx.tools.get(name)), codexProvider: ctx.llm.listProviders().some(item => item.id === 'codex'), url: ctx.connection.authenticatedUrl('http://127.0.0.1:' + ctx.webServer.port)}), {mode: 0o600}); }); }`)
+  await writeFile(probe, `import { writeFile } from 'node:fs/promises';
+import { verifyImReply } from ${JSON.stringify(join(repo, 'scripts/fixtures/im-reply-probe.mjs'))};
+export const inject = ['connection', 'webServer', 'skills', 'tools', 'llm', 'sessions', 'sessionController', 'sessionTitle', 'workspaceRegistry'];
+export function apply(ctx) {
+  ctx.inject(['wechatPush'], async ctx => {
+    let result;
+    try {
+      result = {
+        imReply: await verifyImReply(ctx, ${JSON.stringify(profile)}, ${JSON.stringify(home)}),
+        skills: (await ctx.skills.list()).map(item => item.name),
+        missingTools: ${JSON.stringify(requiredTools)}.filter(name => !ctx.tools.get(name)),
+        codexProvider: ctx.llm.listProviders().some(item => item.id === 'codex'),
+        url: ctx.connection.authenticatedUrl('http://127.0.0.1:' + ctx.webServer.port),
+      };
+    } catch (error) { result = { probeError: String(error) }; }
+    await writeFile(${JSON.stringify(ready)}, JSON.stringify(result), { mode: 0o600 });
+  });
+}`)
   // No external accounts, pet windows or search traffic in the fixture. Web Search's
   // protocol/transport lifecycle is exercised separately against its local mock server.
   await writeFile(join(profile, 'cordis.patch.yml'), `
@@ -188,7 +205,11 @@ ${migratedPreset}
   config:
     port: ${port}
     host: 127.0.0.1
-- id: desktop-pet
+${startupOnly ? `- id: trusted-marketplace
+  config:
+    baseUrl: https://code.company.example/
+    repository: fixture/plugins
+` : ''}- id: desktop-pet
   config:
     enabled: false
 - id: web-search
@@ -231,6 +252,9 @@ ${startupOnly ? '' : `    - id: upgrade-probe
   const info = await waitFor(async () => {
     try { return JSON.parse(await readFile(ready, 'utf8')) } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error }
   }, 'probe activation')
+  assert.equal(info.probeError, undefined, info.probeError)
+  assert.equal(info.imReply, true, 'packaged IM follows the official Session journal without channel mux notifications')
+  console.log('Packaged IM: Session journal, typing refresh/cancel, image delivery and session switching passed')
   assert.ok(info.skills.includes('wecom-unified'), 'bundled WeCom Skill activated')
   assert.ok(info.skills.includes('dsh-security-review'), 'security review Skill activated')
   assert.deepEqual(info.missingTools, [], 'all plugin tool capabilities registered')
@@ -278,6 +302,20 @@ ${startupOnly ? '' : `    - id: upgrade-probe
     console.log('Unified IM packaged Host: both adapters registered; authenticated RPC passed, anonymous and foreign-origin requests rejected')
   }
   if (startupOnly) {
+    const marketplace = await fetch(`http://127.0.0.1:${port}/trusted-marketplace/state`, {
+      method: 'POST',
+      headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: 'marketplace-startup', method: 'state', payload: {} }),
+      signal: AbortSignal.timeout(5000),
+    })
+    assert.equal(marketplace.status, 200)
+    const state = (await marketplace.json()).result
+    assert.equal(state.ok, true)
+    assert.equal(state.value.gongfengBaseUrl, 'https://code.company.example/')
+    assert.equal(state.value.host, 'gongfeng')
+    assert.equal(state.value.oauthConfigured, false)
+    assert.ok(state.value.installed.some(plugin => plugin.packageName === '@shamcleren/dsh-plugin-marketplace'))
+    console.log('Packaged marketplace: legacy trusted origin and installed list verified through Host RPC')
     const response = await fetch(`http://127.0.0.1:${port}/security-scan/state`, { method: 'POST', headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId: 'startup', method: 'state', payload: {} }), signal: AbortSignal.timeout(5000) })
     assert.equal(response.status, 200)
     assert.equal((await response.json()).result.ok, true)

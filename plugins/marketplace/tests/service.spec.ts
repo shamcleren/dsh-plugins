@@ -94,6 +94,23 @@ it('connects a public GitHub repository without Gongfeng OAuth and reads its cat
   await expect(f.service.beginOAuth({ repositoryUrl: 'https://github.com/shamcleren/dsh-plugins' })).rejects.toThrow(/without OAuth/)
 })
 
+it('retains a legacy Host-configured Gongfeng origin across a switch to GitHub and back', async () => {
+  const f = await fixture()
+  const origin = 'https://code.company.example/'
+  f.config.baseUrl = origin
+  const read = vi.spyOn(GongfengOAuthController.prototype, 'repository').mockResolvedValue({
+    id: 12, name: 'plugins', path: 'team/plugins', defaultBranch: 'develop',
+  })
+  expect(await f.service.state()).toMatchObject({ host: 'gongfeng', gongfengBaseUrl: origin })
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ default_branch: 'main' })))
+  await f.service.configure({ repositoryUrl: 'https://github.com/shamcleren/dsh-plugins' })
+  expect(f.config.gongfengBaseUrl).toBe(origin)
+  await f.service.configure({ repositoryUrl: origin + 'team/plugins' })
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: origin, trustedOrigin: origin }), 'team/plugins')
+  expect(await f.service.state()).toMatchObject({ host: 'gongfeng', baseUrl: origin })
+  await expect(f.service.configure({ repositoryUrl: 'https://other.company.example/team/plugins' })).rejects.toThrow()
+})
+
 it('does not inspect or accept legacy private tokens as OAuth authorization', async () => {
   const f = await fixture()
   const state = await f.service.state()

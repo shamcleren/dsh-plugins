@@ -85,12 +85,11 @@ Git 仓库市场与 DSH 原生插件管理并存；本地命令安装不需要�
 先执行 `./dhp update --check` 查看兼容性和准备情况；退出 DSH 后，在仓库中执行：
 
 ```sh
-git pull --ff-only
-./dhp update                          # 更新仓库锁定的 DSH、已安装插件与 App
+./dhp update                          # 同步 GitHub main，并更新锁定的 DSH、已安装插件与 App
 ./dhp restart
 ```
 
-`make init` 与 `dhp update` 共用幂等的更新与修复流程：完整且未变化的内容直接复用，缺失或摘要变化的受管运行时、启动器、私有 Node.js 和 App 会暂存重建，保留用户配置。安装失败后可重新执行 `make init`，日常使用 `dhp update`；详情见[重复执行与恢复](docs/installation.md#重复执行与更新)。当前锁定官方 DSH **0.2.1-rc.5**（2026-10-30 核对，npm `latest` / `next`），每次更新都会检查并同步本仓库已安装插件，DSH 版本不变时也会更新插件。不会自动追踪未经验证的新版本。已明确退役的本仓库插件（目前为 `codex-controller`）会经官方卸载流程移除，保留配置、凭据和会话；仅从目录消失的未知插件不会自动删除。
+`make init` 与 `dhp update` 共用幂等的更新与修复流程：完整且未变化的内容直接复用，缺失或摘要变化的受管运行时、启动器、私有 Node.js 和 App 会暂存重建，保留用户配置。安装失败后可重新执行 `make init`，日常使用 `dhp update`；详情见[重复执行与恢复](docs/installation.md#重复执行与更新)。当前锁定官方 DSH **0.2.1-rc.5**（2026-10-30 核对，npm `latest` / `next`），官方 Git checkout 上的 `dhp update` 先将干净的本地 `main` 快进到 GitHub `main`，再用这份发布目录更新已安装的插件。DSH 版本不变时仍检查插件，已安装的较新版本继续通过目标运行时的兼容性检查。首次升级到支持自动同步的 dhp 前，需先手动同步一次仓库。已明确退役的本仓库插件（目前为 `codex-controller`）会经官方卸载流程移除，保留配置、凭据和会话；仅从目录消失的未知插件不会自动删除。
 
 已有 DSH 可直接升级：新版凭据保持原样，旧平面凭据先备份到 `~/.dsh/.dhp-backups/`，再由官方 DSH 转换。请退出所有使用同一 `~/.dsh` 的旧 App/CLI；升级后不要再用旧运行时读取这份数据。第三方插件不兼容时会在替换前提示，详见 [兼容与恢复](docs/installation.md#已有-dsh-的兼容与恢复)。
 

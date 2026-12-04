@@ -6,31 +6,31 @@
       "package": "@shamcleren/dsh-wecom-tools",
       "name": "WeCom Tools",
       "description": "独立的企业微信文档、日程、待办等办公 Skill 能力",
-      "version": "0.2.9",
+      "version": "0.2.12",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-wecom-tools-0.2.9.tgz",
-        "sha256": "f6876e993c8c2d5aef990f17c9a5b4ed5325ef7ce1b0be037412ef9fc8799f07",
-        "size": 576220
+        "path": "artifacts/shamcleren-dsh-wecom-tools-0.2.12.tgz",
+        "size": 579184,
+        "sha256": "49152eded37f67005083f4ebf8600fc7c47a38682a3320d3004277b98bc00931"
       },
-      "sourceDigest": "8ccc3ddad1654afc05bc284ec342752613167643680a877e9ddd50f6decd9123",
-      "sourceLock": "artifacts/locks/d83897f590589aa64d65d1af36be8af4847ac529a2579b678e9451b28521da72.yaml"
+      "sourceDigest": "0ad40bbb292662338be2da69d76f36b1d242b15ad87928b6ffdca61ebb2c9d26",
+      "sourceLock": "artifacts/locks/7109c74f15cf723ba546eb8c43176f74885bcca64e85365fb4249f99d92498be.yaml"
     },
     {
       "id": "trusted-marketplace",
       "package": "@shamcleren/dsh-plugin-marketplace",
       "name": "Git Repository Marketplace",
       "description": "从 gitlab.example.com 或 GitHub 公开仓库读取插件目录",
-      "version": "0.4.14",
+      "version": "0.4.15",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-plugin-marketplace-0.4.14.tgz",
-        "size": 81089,
-        "sha256": "a050ae93b49e5a038e9760e56bc43159f3807061cfd02d95e58541266951aebf"
+        "path": "artifacts/shamcleren-dsh-plugin-marketplace-0.4.15.tgz",
+        "size": 84262,
+        "sha256": "ba731b660c6f2eefcf8c0f29163ec3e8571395923939497b4ca81410e87c58ee"
       },
       "dshVersion": "0.2.1-rc.5",
-      "sourceDigest": "99408b62f6db9d38df41a343c0e0173645faefcd5d196dfe05eb11e644239860",
+      "sourceDigest": "5e832c8dded9efd0a851d076a04a5fe95395f1af39b04e9840cfe6221a114cf0",
       "sourceLock": "artifacts/locks/7109c74f15cf723ba546eb8c43176f74885bcca64e85365fb4249f99d92498be.yaml"
     },
     {

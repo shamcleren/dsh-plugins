@@ -126,6 +126,7 @@ test('repeat init uses private Node offline and clears inherited injection optio
 test('an installed dhp with a missing Node dispatches update through verified init', async t => {
   const f = await fixture(t)
   await cp(new URL('../dhp-recover.sh', import.meta.url), join(f.repo, 'scripts/dhp-recover.sh'))
+  await cp(new URL('../sync-release-checkout.sh', import.meta.url), join(f.repo, 'scripts/sync-release-checkout.sh'))
   const installation = join(f.root, "installation 'quoted'"), launcher = join(f.root, 'dhp')
   await writeFile(launcher, dhpLauncherScript({ root: installation, node: join(installation, 'node/bin/node'), cli: join(f.repo, 'scripts/dhp.mjs') }), { mode: 0o700 })
   const result = spawnSync(launcher, ['update', '--rebuild'], { env: { ...f.env, DSH_INIT_DIR: '/wrong-target' }, encoding: 'utf8' })

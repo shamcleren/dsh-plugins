@@ -28,7 +28,7 @@ sh scripts/init.sh
 
 更新前运行 `./dhp status`，可在 DSH 运行中只读查看进程、数据目录、已安装 DSH/App 版本与仓库目标版本，以及运行时依赖刷新、应用壳重建、启动器刷新和已安装 catalog 插件的版本替换。插件缺失或指向本仓库源码时，也会列出待安装的发布包。
 
-这里的目标是当前仓库锁定的发行版本，与 `dhp update` 一致；不联网检查上游 latest，也不自动执行更新。`aligned` 表示对应版本或构建输入一致，不代表安装完整性或第三方插件兼容性已验证；完整校验、私有 Node 修复和迁移检查仍由更新器执行。存在未完成的更新事务或读取失败时，预览会明确提示不可用或不完整。
+预览读取当前 checkout 的锁定版本。执行 `dhp update` 时，官方 Git checkout 会先快进到 GitHub `main`，因此更新目标可能比离线预览更新。`aligned` 表示对应版本或构建输入一致，不代表安装完整性或第三方插件兼容性已验证；完整校验、私有 Node 修复和迁移检查仍由更新器执行。存在未完成的更新事务或读取失败时，预览会明确提示不可用或不完整。
 
 确认目标后再执行 `./dhp update`。自定义安装使用 `./dhp --dir /absolute/path/dsh-plugins status` 查看。
 
@@ -63,7 +63,7 @@ App 固定为 `<安装目录>/DeepSeek Harness.app`，Web 启动器为 `<安装�
 
 摘要用于发现安装后的损坏，不替代发布包的 SHA-256 校验或真实启动验证。它不诊断模型账号、网络连通性，也不承诺修复第三方插件或用户配置。
 
-日常更新用 `./dhp update`；需要在源码无变化时也重新打包 App，用 `./dhp update --rebuild`。更新使用暂存目录和回滚机制，不追踪上游 `latest`。
+日常更新用 `./dhp update`。官方 Git checkout 必须处于干净的 `main`，并能快进到 GitHub `main`。从其他仓库或源码快照运行时，更新使用现有 checkout 的锁定版本。需要重新打包 App 时用 `./dhp update --rebuild`。安装替换使用暂存目录和回滚机制。
 
 首次选择过 `MARKETPLACE=1` 的安装也使用 `dhp update`。不要通过改变初始化选项来增删市场；添加插件使用 `dhp plugin install …` 或远端市场界面，更新已安装的本仓库插件使用 `dhp plugin update --all`。
 

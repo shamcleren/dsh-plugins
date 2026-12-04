@@ -204,17 +204,17 @@ export async function stabilizeProfileLock(profile, runtime) {
 }
 
 /** Read-only release comparison, including same-runtime plugin updates. */
-export async function homeProfileNeedsUpdate({ home, repo, release }) {
-  return (await homeProfileUpdates({ home, repo, release })).length > 0
+export async function homeProfileNeedsUpdate({ home, repo, release, runtime }) {
+  return (await homeProfileUpdates({ home, repo, release, runtime })).length > 0
 }
 
 /** Share the installer's catalog selection with the read-only status preview. */
-export async function homeProfileUpdates({ home, repo, release }) {
+export async function homeProfileUpdates({ home, repo, release, runtime }) {
   const profile = join(home, 'profiles/web')
   const bytes = await regular(join(profile, 'package.json'))
   if (!bytes) return []
   const manifest = JSON.parse(bytes.toString('utf8'))
-  const entries = await catalogReplacements(profile, manifest, repo, release, false)
+  const entries = await catalogReplacements(profile, manifest, repo, release, runtime, false)
   return Promise.all([...entries, ...installedRetirements(manifest)].map(async entry => {
     let current
     try { current = (await json(join(profile, 'node_modules', entry.package, 'package.json'))).version }
@@ -231,7 +231,7 @@ function linksRepositorySource(profile, spec, repo) {
   return fromPlugins !== '' && !fromPlugins.startsWith('..') && !isAbsolute(fromPlugins)
 }
 
-async function catalogReplacements(profile, manifest, repo, release, marketplace) {
+async function catalogReplacements(profile, manifest, repo, release, runtime, marketplace) {
   const catalog = await json(join(repo, 'marketplace.json'))
   for (const retired of installedRetirements(manifest)) {
     if (retired.replacement && !catalog.plugins.some(entry => entry.id === retired.replacement)) throw new Error('Missing catalog replacement for ' + retired.id)
@@ -249,6 +249,10 @@ async function catalogReplacements(profile, manifest, repo, release, marketplace
       catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error }
     }
     if (current?.version === entry.version) continue
+    if (current?.version !== undefined) {
+      const semver = createRequire(join(runtime, 'package.json'))('semver')
+      if (semver.valid(current.version) && semver.valid(entry.version) && semver.gt(current.version, entry.version)) continue
+    }
     entries.push(entry)
   }
   return entries
@@ -264,7 +268,7 @@ export async function prepareHomeProfile({ root, home, repo, runtime, release, n
   if (await stat(profile)) await safeDirectory(profile)
   const bytes = await regular(join(profile, 'package.json')), manifest = bytes ? JSON.parse(bytes.toString('utf8')) : undefined
   if (!manifest && !marketplace) return undefined
-  const entries = await catalogReplacements(profile, manifest, repo, release, marketplace)
+  const entries = await catalogReplacements(profile, manifest, repo, release, runtime, marketplace)
   const retirements = installedRetirements(manifest)
   const presetPatch = await legacyPresetPatch({ home, profile, runtime })
   const replacements = []

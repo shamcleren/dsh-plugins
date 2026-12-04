@@ -4,7 +4,7 @@ import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { GONGFENG_ORIGIN } from './source.ts'
+import { GONGFENG_ORIGIN, gongfengOrigin } from './source.ts'
 import type {
   MarketplaceOAuthStart,
   MarketplaceOAuthStatus,
@@ -31,6 +31,7 @@ const repositorySchema = z.looseObject({
 /** Runtime OAuth settings and credential references. */
 export interface GongfengOAuthConfig {
   readonly baseUrl: string
+  readonly trustedOrigin?: string
   readonly clientId: string
   readonly redirectUri: string
   readonly expiresAt?: number
@@ -70,9 +71,9 @@ interface Flow {
  * @param value Candidate Gongfeng base URL.
  * @returns Parsed HTTPS origin without credentials, path, query, or fragment.
  */
-export function validateOAuthBaseUrl(value: string): URL {
+export function validateOAuthBaseUrl(value: string, trustedOrigin = GONGFENG_ORIGIN): URL {
   const url = new URL(value)
-  if (url.origin !== new URL(GONGFENG_ORIGIN).origin || url.protocol !== 'https:' || url.username !== '' || url.password !== ''
+  if (url.origin + '/' !== gongfengOrigin(trustedOrigin) || url.protocol !== 'https:' || url.username !== '' || url.password !== ''
     || url.search !== '' || url.hash !== '' || !['', '/'].includes(url.pathname)) {
     throw new Error('marketplace OAuth base URL must be an HTTPS origin')
   }
@@ -133,7 +134,7 @@ export class GongfengOAuthController {
    */
   begin(config: GongfengOAuthConfig): MarketplaceOAuthStart {
     this.lifetime.signal.throwIfAborted()
-    const origin = validateOAuthBaseUrl(config.baseUrl)
+    const origin = validateOAuthBaseUrl(config.baseUrl, config.trustedOrigin)
     if (!/^[A-Za-z0-9_-]{8,128}$/.test(config.clientId)) throw new Error('marketplace OAuth client ID is invalid')
     this.pruneFlows()
     const id = randomUUID()
@@ -223,7 +224,7 @@ export class GongfengOAuthController {
 
   /** Read the selected project only, including its default branch. */
   async repository(config: GongfengOAuthConfig, repository: string): Promise<MarketplaceRepository> {
-    const url = new URL(`/api/v3/projects/${encodeURIComponent(repository)}`, validateOAuthBaseUrl(config.baseUrl))
+    const url = new URL(`/api/v3/projects/${encodeURIComponent(repository)}`, validateOAuthBaseUrl(config.baseUrl, config.trustedOrigin))
     const response = await this.fetch(config, url)
     const entry = repositorySchema.parse(JSON.parse(await boundedText(response, API_RESPONSE_BYTES)))
     if (entry.path_with_namespace !== repository) throw new Error('Gongfeng returned a different repository')
@@ -251,7 +252,7 @@ export class GongfengOAuthController {
   async repositoryFile(request: GongfengOAuthFileRequest): Promise<Buffer> {
     const url = new URL(
       `/api/v3/projects/${encodeURIComponent(request.repository)}/repository/files`,
-      validateOAuthBaseUrl(request.config.baseUrl),
+      validateOAuthBaseUrl(request.config.baseUrl, request.config.trustedOrigin),
     )
     url.searchParams.set('file_path', request.path)
     url.searchParams.set('ref', request.ref)
@@ -267,7 +268,7 @@ export class GongfengOAuthController {
   async repositoryRawFile(request: GongfengOAuthRawFileRequest): Promise<Buffer> {
     const url = new URL(
       `/api/v3/projects/${encodeURIComponent(request.repository)}/repository/blobs/${encodeURIComponent(request.commitId)}`,
-      validateOAuthBaseUrl(request.config.baseUrl),
+      validateOAuthBaseUrl(request.config.baseUrl, request.config.trustedOrigin),
     )
     url.searchParams.set('filepath', request.path)
     return await boundedBytes(await this.fetch(request.config, url), request.maxBytes)
@@ -310,7 +311,7 @@ export class GongfengOAuthController {
   }
 
   private async exchange(config: GongfengOAuthConfig, body: URLSearchParams): Promise<z.infer<typeof tokenSchema>> {
-    const url = new URL('/oauth/token', validateOAuthBaseUrl(config.baseUrl))
+    const url = new URL('/oauth/token', validateOAuthBaseUrl(config.baseUrl, config.trustedOrigin))
     const response = await this.request(url, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },

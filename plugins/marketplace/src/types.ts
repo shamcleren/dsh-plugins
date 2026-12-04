@@ -38,6 +38,7 @@ export interface InstalledMarketplacePlugin {
 /** Safe source and credential state for the Marketplace page. */
 export interface MarketplaceState {
   readonly baseUrl: string
+  readonly gongfengBaseUrl?: string
   readonly repository: string
   readonly ref: string
   readonly repositoryUrl: string
