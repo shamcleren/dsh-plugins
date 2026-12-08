@@ -122,11 +122,11 @@
       "versions": [
         {
           "version": "0.2.0",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
             "path": "plugins/im"
           },
           "engines": {
@@ -175,7 +175,7 @@
       "versions": [
         {
           "version": "0.19.0",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "npm"
           },
@@ -223,11 +223,11 @@
       "versions": [
         {
           "version": "0.7.0",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
             "path": "plugins/saas-browser-workspace"
           },
           "engines": {
@@ -271,11 +271,11 @@
       "versions": [
         {
           "version": "0.4.0",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
             "path": "plugins/github-workspace"
           },
           "engines": {
@@ -319,11 +319,11 @@
       "versions": [
         {
           "version": "0.2.0",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
             "path": "plugins/web-search"
           },
           "engines": {
@@ -365,11 +365,11 @@
       "versions": [
         {
           "version": "0.2.13",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
             "path": "plugins/wecom-tools"
           },
           "engines": {
@@ -413,11 +413,11 @@
       "versions": [
         {
           "version": "0.5.0",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
             "path": "plugins/marketplace"
           },
           "engines": {
@@ -461,11 +461,11 @@
       "versions": [
         {
           "version": "0.3.0",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
             "path": "plugins/dsh-pet"
           },
           "engines": {
@@ -509,11 +509,11 @@
       "versions": [
         {
           "version": "0.1.11",
-          "publishTimestamp": 1796352827,
+          "publishTimestamp": 1796714883,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
             "path": "plugins/desktop-share"
           },
           "engines": {
