@@ -4,10 +4,13 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import * as SecurityScan from '../src/index.js'
+import { registerHostRpc } from '../src/host-rpc.js'
 import { SecurityTasks, TaskError } from '../src/tasks.js'
 import { newTask } from '../src/ui-contract.js'
 
@@ -21,7 +24,7 @@ it.each(['before', 'after'])('coexists with foreign generic security tools and s
   process.env.DSH_HOME = home
   ctx.provide('systemPrompt', { tools: () => undefined } as never)
   ctx.provide('webServer', { host: '127.0.0.1', register: vi.fn(() => () => {}) } as never)
-  ctx.provide('connection', { admit: () => ({ peer: {} }) } as never)
+  ctx.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) } as never)
   try {
     const settings = await ctx.plugin(MemorySettings), skills = await settings.ctx.plugin(SkillRegistry), tools = await skills.ctx.plugin(ToolRuntime)
     const other = { name: 'other-security-fixture', apply(scope: Context) {
@@ -49,7 +52,7 @@ it('registers and retracts its real DSH tool, skill and settings with the plugin
   const workspace = await mkdtemp(join(tmpdir(), 'security-tool-'))
   ctx.provide('systemPrompt', { tools: () => undefined } as never)
   ctx.provide('webServer', { host: '127.0.0.1', register: vi.fn(() => () => {}) } as never)
-  ctx.provide('connection', { admit: () => ({ peer: {} }) } as never)
+  ctx.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) } as never)
   try {
     const settings = await ctx.plugin(MemorySettings)
     const skills = await settings.ctx.plugin(SkillRegistry)
@@ -84,7 +87,7 @@ it('asks the user through the DSH approval pipeline before a conversation exclud
   process.env.DSH_HOME = home
   ctx.provide('systemPrompt', { tools: () => undefined } as never)
   ctx.provide('webServer', { host: '127.0.0.1', register: vi.fn(() => () => {}) } as never)
-  ctx.provide('connection', { admit: () => ({ peer: {} }) } as never)
+  ctx.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) } as never)
   const targets = vi.spyOn(SecurityTasks.prototype, 'exclusionTargets')
   try {
     const settings = await ctx.plugin(MemorySettings), skills = await settings.ctx.plugin(SkillRegistry), tools = await skills.ctx.plugin(ToolRuntime)
@@ -119,7 +122,7 @@ it('accesses optional model services only through declared injection scopes in t
   const previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = workspace
   ctx.provide('systemPrompt', { tools: () => undefined } as never)
-  ctx.provide('connection', { admit: () => ({ peer: {} }) } as never)
+  ctx.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) } as never)
   ctx.provide('llm', { listProviders: () => [{ id: 'scope-fixture', name: 'Test provider' }], listModels: async () => [{ provider: 'scope-fixture', id: 'model-fixture', name: 'Test model' }] } as never)
   ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'scope-fixture', model: 'model-fixture' }) } as never)
   try {
@@ -169,5 +172,169 @@ it('accesses optional model services only through declared injection scopes in t
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome
     await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+async function invokeRegisteredRpc(
+  handler: (request: IncomingMessage, response: ServerResponse) => Promise<void> | void,
+  endpoint: string,
+  payload: unknown = {},
+  method = 'POST',
+): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+  const rpcId = crypto.randomUUID()
+  const raw = JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload })
+  const request = Readable.from([Buffer.from(raw, 'utf8')]) as unknown as IncomingMessage
+  request.method = method
+  request.url = `/security-scan/${endpoint}`
+  request.headers = { 'content-type': 'application/json' }
+  let status = 200
+  let headers: Record<string, string> = {}
+  let body = ''
+  const response = {
+    writeHead(code: number, nextHeaders?: Record<string, string>) {
+      status = code
+      headers = Object.fromEntries(Object.entries(nextHeaders ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]))
+      return response
+    },
+    end(chunk?: string | Buffer) {
+      if (chunk !== undefined) body += String(chunk)
+      return response
+    },
+  } as unknown as ServerResponse
+  await handler(request, response)
+  return { status, headers, body }
+}
+
+it('rejects non-owner principals with 403 forbidden and masks internal handler errors as 500', async () => {
+  for (const peer of [{ principal: { kind: 'guest' } }, { principal: { kind: 'shared' } }, {}]) {
+    const ctx = new Context()
+    let registered: ((req: IncomingMessage, res: ServerResponse) => Promise<void> | void) | undefined
+    ctx.provide('webServer', { host: '0.0.0.0', port: 3198, register: vi.fn((route: { handler: typeof registered }) => { registered = route.handler; return () => {} }) } as never)
+    ctx.provide('connection', { admit: () => ({ peer }) } as never)
+    const rpcHandler = vi.fn(async () => ({ ok: true as const, value: 'secret' }))
+    registerHostRpc(ctx, '/security-scan', rpcHandler)
+    const res = await invokeRegisteredRpc(registered!, 'state', {})
+    expect(res.status).toBe(403)
+    expect(JSON.parse(res.body)).toEqual({ error: 'forbidden' })
+    expect(rpcHandler).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  }
+
+  const ctx = new Context()
+  let registered: ((req: IncomingMessage, res: ServerResponse) => Promise<void> | void) | undefined
+  ctx.provide('webServer', { host: '0.0.0.0', port: 3198, register: vi.fn((route: { handler: typeof registered }) => { registered = route.handler; return () => {} }) } as never)
+  ctx.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) } as never)
+  registerHostRpc(ctx, '/security-scan', async () => { throw new Error('TOP_SECRET_CREDENTIAL_LEAK /private/key') })
+  const res = await invokeRegisteredRpc(registered!, 'state', {})
+  expect(res.status).toBe(500)
+  expect(res.body).toBe('Internal server error')
+  expect(res.body).not.toContain('TOP_SECRET_CREDENTIAL_LEAK')
+  expect(res.body).not.toContain('/private/key')
+  await ctx.fiber.dispose()
+})
+
+it.each(['localhost', '::1', '0.0.0.0', '10.20.30.40'])('starts cleanly on non-127.0.0.1 host %s while enforcing owner admission and discovering optional integrations', async host => {
+  const ctx = new Context(), home = await mkdtemp(join(tmpdir(), 'security-host-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  let registered: ((req: IncomingMessage, res: ServerResponse) => Promise<void> | void) | undefined
+  let currentPrincipal: { kind: string } = { kind: 'owner' }
+  ctx.provide('systemPrompt', { tools: () => undefined } as never)
+  ctx.provide('webServer', { host, port: 4321, register: vi.fn((route: { handler: typeof registered }) => { registered = route.handler; return () => {} }) } as never)
+  ctx.provide('connection', { admit: () => ({ peer: { principal: currentPrincipal } }) } as never)
+  const imSend = vi.fn(async () => ({ ok: true }))
+  ctx.provide('imNotify' as never, {
+    listTargets: () => [{ id: 'wecom:ops', platform: 'wecom', label: 'Security Ops', accountId: 'bot-1' }],
+    send: imSend,
+  } as never)
+  ctx.provide('githubWorkspace' as never, {
+    listManagedRepositories: async () => [
+      { fullName: 'org/service-api', localPath: '/srv/workspaces/service-api', workspaceId: 'ws-1', branch: 'main' },
+      { fullName: 'org/bad-relative', localPath: 'relative/path' },
+    ],
+  } as never)
+  try {
+    const settings = await ctx.plugin(MemorySettings)
+    const skills = await settings.ctx.plugin(SkillRegistry)
+    const tools = await skills.ctx.plugin(ToolRuntime)
+    await tools.ctx.plugin(SecurityScan, { semgrepPath: '/nonexistent/semgrep', gitleaksPath: '/nonexistent/gitleaks', reportDirectory: join(home, 'reports') })
+    expect(registered).toBeDefined()
+
+    currentPrincipal = { kind: 'guest' }
+    const denied = await invokeRegisteredRpc(registered!, 'listIntegrations', {})
+    expect(denied.status).toBe(403)
+    expect(JSON.parse(denied.body)).toEqual({ error: 'forbidden' })
+
+    currentPrincipal = { kind: 'owner' }
+    const allowed = await invokeRegisteredRpc(registered!, 'listIntegrations', {})
+    expect(allowed.status).toBe(200)
+    expect(JSON.parse(allowed.body).result).toEqual({
+      ok: true,
+      value: {
+        imNotify: { available: true, targets: [{ id: 'wecom:ops', platform: 'wecom', label: 'Security Ops', accountId: 'bot-1' }] },
+        githubWorkspace: { available: true, repositories: [{ fullName: 'org/service-api', localPath: '/srv/workspaces/service-api', workspaceId: 'ws-1', branch: 'main' }] },
+      },
+    })
+  } finally {
+    await ctx.fiber.dispose()
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('reports optional integrations as unavailable without crashing when imNotify and githubWorkspace are absent', async () => {
+  const ctx = new Context(), home = await mkdtemp(join(tmpdir(), 'security-no-integrations-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  let registered: ((req: IncomingMessage, res: ServerResponse) => Promise<void> | void) | undefined
+  ctx.provide('systemPrompt', { tools: () => undefined } as never)
+  ctx.provide('webServer', { host: 'localhost', port: 4321, register: vi.fn((route: { handler: typeof registered }) => { registered = route.handler; return () => {} }) } as never)
+  ctx.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) } as never)
+  try {
+    const settings = await ctx.plugin(MemorySettings)
+    const skills = await settings.ctx.plugin(SkillRegistry)
+    const tools = await skills.ctx.plugin(ToolRuntime)
+    await tools.ctx.plugin(SecurityScan, { semgrepPath: '/nonexistent/semgrep', gitleaksPath: '/nonexistent/gitleaks', reportDirectory: join(home, 'reports') })
+    const res = await invokeRegisteredRpc(registered!, 'listIntegrations', {})
+    expect(res.status).toBe(200)
+    expect(JSON.parse(res.body).result).toEqual({
+      ok: true,
+      value: {
+        imNotify: { available: false, targets: [] },
+        githubWorkspace: { available: false, repositories: [] },
+      },
+    })
+    // Optional services provided after mount are picked up dynamically and retracted on disposal.
+    const lateIm = ctx.provide('imNotify' as never, {
+      listTargets: () => [{ id: 'late:1', platform: 'wecom', label: 'Late Target', accountId: 'late-bot' }],
+      send: async () => ({ ok: true }),
+    } as never)
+    const lateGh = ctx.provide('githubWorkspace' as never, {
+      listManagedRepositories: async () => [{ fullName: 'late/repo', localPath: '/srv/late/repo', branch: 'develop' }],
+    } as never)
+    const withLate = await invokeRegisteredRpc(registered!, 'listIntegrations', {})
+    expect(JSON.parse(withLate.body).result).toEqual({
+      ok: true,
+      value: {
+        imNotify: { available: true, targets: [{ id: 'late:1', platform: 'wecom', label: 'Late Target', accountId: 'late-bot' }] },
+        githubWorkspace: { available: true, repositories: [{ fullName: 'late/repo', localPath: '/srv/late/repo', branch: 'develop' }] },
+      },
+    })
+    await lateIm()
+    await lateGh()
+    const afterDispose = await invokeRegisteredRpc(registered!, 'listIntegrations', {})
+    expect(JSON.parse(afterDispose.body).result).toEqual({
+      ok: true,
+      value: {
+        imNotify: { available: false, targets: [] },
+        githubWorkspace: { available: false, repositories: [] },
+      },
+    })
+  } finally {
+    await ctx.fiber.dispose()
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    await rm(home, { recursive: true, force: true })
   }
 })

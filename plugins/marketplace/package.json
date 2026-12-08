@@ -1,13 +1,13 @@
 {
   "name": "@shamcleren/dsh-plugin-marketplace",
-  "version": "0.4.15",
+  "version": "0.5.0",
   "description": "External trusted Marketplace bundle with a focused DeepSeek Harness management UI",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "license": "MIT",
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsdown",
+    "build": "rm -rf lib client && tsc -p tsconfig.json && tsdown",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build"
@@ -21,9 +21,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-api-session-controller",
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-settings-plugins",
+        "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
@@ -42,8 +40,9 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
-    "client",
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "client/client.js",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -51,7 +50,6 @@
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.18.5",
     "semver": "^7.7.2",
-    "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
   "peerDependencies": {
@@ -65,9 +63,6 @@
     "@deepseek-ai/dsh-host-webserver": "0.2.1-rc.5",
     "@deepseek-ai/dsh-settings": "0.2.1-rc.5",
     "@deepseek-ai/dsh-client-locale": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-api-session-controller": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-client-ui-settings": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-client-ui-settings-plugins": "0.2.1-rc.5",
     "@deepseek-ai/dsh-plugin-manager": "0.2.1-rc.5",
     "@deepseek-ai/dsh-client-ui-plugin-manager": "0.2.1-rc.5",
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.1-rc.5"
@@ -81,19 +76,16 @@
     "@deepseek-ai/dsh-home-paths": "0.2.1-rc.5",
     "@deepseek-ai/dsh-host-webserver": "0.2.1-rc.5",
     "@deepseek-ai/dsh-settings": "0.2.1-rc.5",
-    "@types/node": "^26.0.0",
+    "@types/node": "^22.20.0",
     "@types/react": "~18.3.1",
     "@types/semver": "^7.7.1",
     "lightningcss": "^1.33.0",
     "react": "^18.3.1",
     "tsdown": "^0.22.14",
-    "typescript": "^7.0.2",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.10",
     "react-dom": "^18.3.1",
     "@deepseek-ai/dsh-client-locale": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-api-session-controller": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-client-ui-settings": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-client-ui-settings-plugins": "0.2.1-rc.5",
     "@deepseek-ai/dsh-plugin-manager": "0.2.1-rc.5",
     "@deepseek-ai/cordis-plugin-group": "~1.0.5",
     "@deepseek-ai/dsh-client-ui-plugin-manager": "0.2.1-rc.5",

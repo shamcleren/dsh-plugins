@@ -286,16 +286,25 @@ final class ServerController: HostLifecycle {
 
   private func childEnvironment(node: URL, appSupport: URL) -> [String: String] {
     var environment = ProcessInfo.processInfo.environment
-    environment["PATH"] = [
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let existing = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+    var seen = Set<String>()
+    let ordered = [
       node.deletingLastPathComponent().path,
       Bundle.main.resourceURL?.appendingPathComponent("runtime/node_modules/.bin").path ?? "",
+      home + "/.local/bin",
+      home + "/.npm-global/bin",
+      home + "/.volta/bin",
+      home + "/go/bin",
+      home + "/.cargo/bin",
       "/opt/homebrew/bin",
       "/usr/local/bin",
       "/usr/bin",
       "/bin",
       "/usr/sbin",
       "/sbin",
-    ].joined(separator: ":")
+    ] + existing
+    environment["PATH"] = ordered.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: ":")
     environment.removeValue(forKey: "NODE_OPTIONS")
     environment.removeValue(forKey: "NODE_PATH")
     environment["DSH_HOME"] = paths.dshHome.path

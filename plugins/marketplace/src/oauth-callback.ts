@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
-/** Must match the URI registered for the bundled public Gongfeng application. */
+/** Loopback callback URI registered for the configured self-hosted GitLab OAuth application. */
 export const OAUTH_REDIRECT_URI = 'http://127.0.0.1:3080/oauth/gongfeng/callback'
 const LOGIN_LIFETIME_MS = 10 * 60 * 1000
 

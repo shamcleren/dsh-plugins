@@ -6,143 +6,143 @@
       "package": "@shamcleren/dsh-wecom-tools",
       "name": "WeCom Tools",
       "description": "独立的企业微信文档、日程、待办等办公 Skill 能力",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-wecom-tools-0.2.12.tgz",
-        "size": 579184,
-        "sha256": "49152eded37f67005083f4ebf8600fc7c47a38682a3320d3004277b98bc00931"
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-wecom-tools-0.2.13.tgz",
+        "sha256": "32d4f7569f012177c5adc471b7bb43b18bafc1c02c0a753957c84189bfa049cf",
+        "size": 581088
       },
-      "sourceDigest": "0ad40bbb292662338be2da69d76f36b1d242b15ad87928b6ffdca61ebb2c9d26",
-      "sourceLock": "artifacts/locks/7109c74f15cf723ba546eb8c43176f74885bcca64e85365fb4249f99d92498be.yaml"
+      "sourceDigest": "75bfbf6dcbad8d86d55759b9d7469bc9b477d3662067be921859b2edfd34b09b",
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
       "id": "trusted-marketplace",
       "package": "@shamcleren/dsh-plugin-marketplace",
       "name": "Git Repository Marketplace",
-      "description": "从 gitlab.example.com 或 GitHub 公开仓库读取插件目录",
-      "version": "0.4.15",
+      "description": "从 GitHub 公开仓库或可选自建 GitLab OAuth 源读取 SHA-256 校验的插件目录",
+      "version": "0.5.0",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-plugin-marketplace-0.4.15.tgz",
-        "size": 84262,
-        "sha256": "ba731b660c6f2eefcf8c0f29163ec3e8571395923939497b4ca81410e87c58ee"
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-plugin-marketplace-0.5.0.tgz",
+        "sha256": "ce014360210daaa93b5c9924b19f072d7fd8cc764f71da70f9d3bdb052db78b4",
+        "size": 48457
       },
       "dshVersion": "0.2.1-rc.5",
-      "sourceDigest": "5e832c8dded9efd0a851d076a04a5fe95395f1af39b04e9840cfe6221a114cf0",
-      "sourceLock": "artifacts/locks/7109c74f15cf723ba546eb8c43176f74885bcca64e85365fb4249f99d92498be.yaml"
+      "sourceDigest": "d4d0f44d0c26cda50f82b18874ee0f603fa4a71654b72937e2bf7815b5ca75b0",
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
       "id": "security-scan",
       "package": "@shamcleren/dsh-security-scan",
       "name": "Code Security Scan",
-      "description": "标准侧栏安全工作台、免模型 Token 的多框架静态扫描与只读运行时检查、误报排除、可选 AI 审计、修复复扫闭环",
-      "version": "0.18.3",
+      "description": "标准侧栏安全工作台、免模型 Token 静态扫描与只读运行时检查、误报排除、证据化 AI 审计、修复复扫闭环与可选 IM/GitHub 联动",
+      "version": "0.19.0",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-security-scan-0.18.3.tgz",
-        "sha256": "d33b5c1c4f46c7adb106a678be41bdebd6478ba186227ee566c219f11297acb8",
-        "size": 324325
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-security-scan-0.19.0.tgz",
+        "sha256": "d4c6a9b6df3b4d002c021126ad08949c058fd2eac3eb0b7eeb37f372adcb10d1",
+        "size": 332265
       },
-      "sourceDigest": "a21e117447a79b8e5da70ce44bdf4b45049039fd48a3e794bda3879ab1fcff3e",
-      "sourceLock": "artifacts/locks/d83897f590589aa64d65d1af36be8af4847ac529a2579b678e9451b28521da72.yaml"
+      "sourceDigest": "39c8b8485a23af072647c1d3795e93d9f3a9fd56073f3834d810aa6bdc117257",
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
       "id": "desktop-share",
       "package": "@shamcleren/dsh-desktop-share",
       "name": "Desktop Share",
       "description": "接收 macOS 分享与微信转发文件，确认后加入当前会话草稿",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-desktop-share-0.1.10.tgz",
-        "sha256": "909038f40c9995ea4db8c27809154457099108b2093459812bef00b88d340d1d",
-        "size": 22815
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-desktop-share-0.1.11.tgz",
+        "sha256": "6bee569ab6f6d165927a1fb13cfb55777551979fe81de800af79ba3c86867f1c",
+        "size": 17962
       },
-      "sourceDigest": "c8c07dc05443c12104055447149b352249e2ad1bce1ca37c9bd2498a09e5f0ad",
-      "sourceLock": "artifacts/locks/d83897f590589aa64d65d1af36be8af4847ac529a2579b678e9451b28521da72.yaml"
+      "sourceDigest": "34dc09b534834ccd56e0efb80877ac962288c48df5479e8f55e9ef3cda0aed4f",
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
       "id": "dsh-pet",
       "package": "@shamcleren/dsh-pet",
       "name": "Desktop Pet",
-      "description": "macOS 桌面悬浮宠物、并发任务状态卡与会话跳转",
-      "version": "0.2.9",
+      "description": "轻量 macOS 桌面悬浮宠物、鉴权事件推送任务卡、会话跳转与自定义宠物包导入",
+      "version": "0.3.0",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-pet-0.2.9.tgz",
-        "sha256": "2238da5489dbb61f64ff13358d262a60a44ed5d7a3d0fa4560f4f34f25277649",
-        "size": 8041178
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-pet-0.3.0.tgz",
+        "sha256": "c4edc532b098aaa9612aa39f45de6665d23f3f173796c689b524c2c3c731d9b8",
+        "size": 593447
       },
-      "sourceDigest": "58380ea64dd78235ad4e9f09745e43391bb82f3ec0ed49483f523264d4682da2",
-      "sourceLock": "artifacts/locks/d83897f590589aa64d65d1af36be8af4847ac529a2579b678e9451b28521da72.yaml"
+      "sourceDigest": "7303bc5096a3b64bdc95c39419595cc99be75240723add821d850cb48ff56814",
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
       "id": "web-search",
       "package": "@shamcleren/dsh-web-search",
       "name": "Free Web Search",
-      "description": "免 API Key 的 Exa 网页搜索与正文读取，复用官方 MCP 客户端",
-      "version": "0.1.7",
+      "description": "免 API Key 的 Exa 网页搜索与正文读取，支持自定义端点与高可用重连策略",
+      "version": "0.2.0",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-web-search-0.1.7.tgz",
-        "sha256": "8749c616063144886fdb38e7f322356a1e3840a834b31eeab110129819eec2d2",
-        "size": 4223
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-web-search-0.2.0.tgz",
+        "sha256": "e212f06f2252a8b18d91a1f9b313b84259c95984bc427ecc5fb377b4819b78b9",
+        "size": 6647
       },
-      "sourceDigest": "8c3dd52639a2423eb1e672cfd7b21b551bfe4a70c7758dd4439e0b19fa86fa14",
-      "sourceLock": "artifacts/locks/d83897f590589aa64d65d1af36be8af4847ac529a2579b678e9451b28521da72.yaml"
+      "sourceDigest": "3913a0f741848657708188c2a0eee2b816d1681cb575dacf4c37e932d2758719",
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
       "id": "github-workspace",
       "package": "@shamcleren/dsh-github-workspace",
       "name": "GitHub Workspace",
-      "description": "自动准备 GitHub CLI，按组织接入仓库，解锁 git-crypt 并按项目同步",
-      "version": "0.3.9",
+      "description": "自动准备 GitHub CLI，按组织接入仓库，解锁 git-crypt，支持按仓库并发锁与项目自动同步",
+      "version": "0.4.0",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-github-workspace-0.3.9.tgz",
-        "sha256": "0d2739063b5b90895ba015b9947590f53b37369111d35902d37d3715a40972f6",
-        "size": 77367
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-github-workspace-0.4.0.tgz",
+        "sha256": "7bc2c9ac8f1cae06b432b8441950b42133dcfc5a526727f33d5be016b10cd99d",
+        "size": 56230
       },
-      "sourceDigest": "b9d2c8ddf5562c1bfab68887661e320640366e5343e95d6d71e9877abccc9f2c",
-      "sourceLock": "artifacts/locks/7109c74f15cf723ba546eb8c43176f74885bcca64e85365fb4249f99d92498be.yaml"
+      "sourceDigest": "c815710bc39945c7853c907c896acc98dc782885313e85c507d36b1b68dea4af",
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
       "id": "im",
       "package": "@shamcleren/dsh-im",
       "name": "IM 工作台",
-      "description": "统一管理个人微信与企业微信的账号、工作区、会话和渠道能力",
+      "description": "统一管理个人微信与企业微信的账号、工作区、会话、远程审批与跨平台主动通知，支持远程主机部署",
       "dshVersion": "0.2.1-rc.5",
       "placement": "before-web-app",
-      "version": "0.1.26",
-      "sourceDigest": "4634ec2a802ddad06b0ac8ca6f87b63e37e0ad59ec235aa1e416e6a5a8d176b4",
+      "version": "0.2.0",
+      "sourceDigest": "f1a092004c67a047409dcd4787d8a36d2cb30ce1b6d2663392a3351986758ee1",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-im-0.1.26.tgz",
-        "size": 353432,
-        "sha256": "84262d234ffcf6e4a20747c871a04664a7b7ca5313200f8283113558aae894d8"
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-im-0.2.0.tgz",
+        "sha256": "1afee05f96c2b473fb79e0c7ce60fdfa7d149c7c464c3a01a11463bb5f21de4f",
+        "size": 227785
       },
-      "sourceLock": "artifacts/locks/7109c74f15cf723ba546eb8c43176f74885bcca64e85365fb4249f99d92498be.yaml"
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
       "id": "saas-browser-workspace",
       "package": "@shamcleren/dsh-saas-browser-workspace",
       "name": "SaaS Browser Workspace",
-      "description": "通过真实 Agent 查询注册网站、补参、查看配置与执行对话，提供业务视图和原页面接管。",
+      "description": "多站点人机协同 SaaS 浏览器工作台：可视化站点管理、CDP 实时接管、写操作逐项审批卡与幂等执行收据",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
-      "version": "0.6.0",
-      "sourceDigest": "abfb371da37547eda44106da47d8cf6d9dff6372643cf33a835edc8a4c8b99d0",
-      "sourceLock": "artifacts/locks/7109c74f15cf723ba546eb8c43176f74885bcca64e85365fb4249f99d92498be.yaml",
+      "version": "0.7.0",
+      "sourceDigest": "b42752f3c21324924644ad77d2db77728970d324622bad71d8327de3f6560fec",
+      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-saas-browser-workspace-0.6.0.tgz",
-        "size": 1045584,
-        "sha256": "e32342cbe74e1ea6d29dfba9c6c193b48a0fe6c2edee25b9e2b7411aaf19bece"
+        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-saas-browser-workspace-0.7.0.tgz",
+        "sha256": "9d9983fdd66bb4b84d5933b6728cacf0cd6c050805d9653e6a322764d32bc4c8",
+        "size": 415146
       }
     }
   ]

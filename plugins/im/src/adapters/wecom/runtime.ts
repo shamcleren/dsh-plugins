@@ -1,4 +1,5 @@
 import type { Logger } from '@deepseek-ai/cordis'
+import type { IMNotifyRequest, IMNotifyResult, IMNotifyTarget } from '../../notify.js'
 import type { Config, WeComCredentials, WeComSettingsPatch } from './config.js'
 import { configuredBots, resolveRuntimeConfig } from './config.js'
 import { WeComBotAccount } from './account.js'
@@ -40,9 +41,35 @@ class SingleBotRuntimeController {
   /** Keeps one unconfigured streak from repeating the same warning on every reconcile. */
   private warnedUnconfigured = false
 
-  constructor(private readonly options: WeComRuntimeOptions) {}
+  constructor(private readonly options: WeComRuntimeOptions, readonly botId = 'default') {}
+
+  private botLabel(): string {
+    const named = this.desired.name?.trim()
+    return named ? named : (this.botId === 'default' ? '默认机器人' : this.botId)
+  }
 
   state(): 'waiting' | 'starting' | 'running' | 'failed' { return this.active?.account.state() ?? (this.failed ? 'failed' : 'waiting') }
+
+  notifyTargets(sessionId?: string): Array<{ id: string; conversationId: string; label: string; accountId: string; lastSeenAt: number }> {
+    if (this.active === undefined || this.active.account.state() !== 'running') return []
+    const botLabel = this.botLabel()
+    return this.active.router.recentChatTargets(sessionId).map(target => ({
+      id: `wecom:${this.botId}:${target.conversationId}`,
+      conversationId: target.conversationId,
+      label: target.chatType === 'group'
+        ? `WeCom group ${target.conversationId} (${botLabel})`
+        : `WeCom ${target.conversationId} (${botLabel})`,
+      accountId: this.botId,
+      lastSeenAt: target.lastSeenAt,
+    }))
+  }
+
+  async sendNotification(conversationId: string, text: string, signal?: AbortSignal): Promise<{ receiptId: string }> {
+    if (this.active === undefined || this.active.account.state() !== 'running') {
+      throw new Error('disconnected')
+    }
+    return this.active.router.sendNotification(conversationId, text, signal)
+  }
 
   async ready(): Promise<void> { await this.tail }
 
@@ -173,6 +200,7 @@ class SingleBotRuntimeController {
 export class WeComRuntimeController {
   private readonly bots = new Map<string, SingleBotRuntimeController>()
   private readonly credentials = new Map<string, WeComCredentials | undefined>()
+  private readonly notifyReceipts = new Map<string, { targetId: string; text: string; receiptId: string }>()
   private tail: Promise<void> = Promise.resolve()
   private stopped = false
   constructor(private readonly options: WeComRuntimeOptions) {}
@@ -224,7 +252,7 @@ export class WeComRuntimeController {
           bot = new SingleBotRuntimeController({ ...this.options,
             resolveCredentials: async () => this.credentials.get(keyFor(entry.id)),
             writeSettings: section => this.options.writeSettings(section, legacy ? undefined : entry.id),
-          })
+          }, entry.id)
           this.bots.set(keyFor(entry.id), bot)
         }
         bot.update(entry)
@@ -249,6 +277,126 @@ export class WeComRuntimeController {
     }
     return undefined
   }
+
+  listNotifyTargets(sessionId?: string): IMNotifyTarget[] {
+    return this.activeNotifyCandidates(sessionId).map(({ id, label, accountId }) => ({
+      id,
+      platform: 'wecom' as const,
+      label,
+      accountId,
+    }))
+  }
+
+  ownsNotifyTarget(targetId: string, sessionId?: string): boolean {
+    if (targetId.startsWith('wecom:')) return true
+    return this.activeNotifyCandidates(sessionId)
+      .some(candidate => candidate.id === targetId || candidate.conversationId === targetId)
+  }
+
+  async sendNotification(
+    request: IMNotifyRequest,
+    options?: { sessionId?: string; signal?: AbortSignal },
+  ): Promise<IMNotifyResult> {
+    if (this.stopped) return { ok: false, platform: 'wecom', error: 'disconnected' }
+    if (options?.signal?.aborted) return { ok: false, platform: 'wecom', error: 'aborted' }
+
+    const dedupeKey = request.idempotencyKey === undefined
+      ? undefined
+      : JSON.stringify([options?.sessionId ?? 'service', request.idempotencyKey])
+    if (dedupeKey !== undefined) {
+      const previous = this.notifyReceipts.get(dedupeKey)
+      if (previous !== undefined) {
+        const sameTarget = request.targetId === undefined
+          || previous.targetId === request.targetId
+          || previous.targetId.endsWith(`:${request.targetId}`)
+        if (previous.text !== request.text || !sameTarget) {
+          return { ok: false, platform: 'wecom', error: 'idempotency-conflict' }
+        }
+        return { ok: true, platform: 'wecom', targetId: previous.targetId, receiptId: previous.receiptId }
+      }
+    }
+
+    const runningBots = [...this.bots.values()].filter(bot => bot.state() === 'running')
+    if (runningBots.length === 0) {
+      return {
+        ok: false,
+        platform: 'wecom',
+        ...(request.targetId === undefined ? {} : { targetId: request.targetId }),
+        error: 'disconnected',
+      }
+    }
+
+    const candidates = this.activeNotifyCandidates(options?.sessionId)
+    let chosen: (typeof candidates)[number] | undefined
+
+    if (request.targetId !== undefined) {
+      chosen = candidates.find(candidate => candidate.id === request.targetId)
+      if (chosen === undefined) {
+        const byConversation = candidates.filter(candidate => candidate.conversationId === request.targetId)
+        if (byConversation.length > 1) {
+          return { ok: false, platform: 'wecom', targetId: request.targetId, error: 'target-ambiguous' }
+        }
+        chosen = byConversation[0]
+      }
+      if (chosen === undefined) {
+        const explicitBot = request.targetId.startsWith('wecom:') ? request.targetId.split(':')[1] : undefined
+        const disconnectedBot = explicitBot !== undefined
+          && [...this.bots.values()].some(bot => bot.botId === explicitBot && bot.state() !== 'running')
+        return {
+          ok: false,
+          platform: 'wecom',
+          targetId: request.targetId,
+          error: disconnectedBot ? 'disconnected' : 'target-unavailable',
+        }
+      }
+    } else {
+      if (options?.sessionId?.startsWith('session-wecom-') && candidates.length === 0) {
+        return { ok: false, platform: 'wecom', error: 'unbound-channel-session' }
+      }
+      chosen = candidates[0]
+      if (chosen === undefined) {
+        return { ok: false, platform: 'wecom', error: 'no-active-target' }
+      }
+    }
+
+    try {
+      const { receiptId } = await chosen.bot.sendNotification(chosen.conversationId, request.text, options?.signal)
+      if (dedupeKey !== undefined) {
+        this.notifyReceipts.set(dedupeKey, { targetId: chosen.id, text: request.text, receiptId })
+        if (this.notifyReceipts.size > 500) {
+          const oldest = this.notifyReceipts.keys().next().value
+          if (oldest !== undefined) this.notifyReceipts.delete(oldest)
+        }
+      }
+      return { ok: true, platform: 'wecom', targetId: chosen.id, receiptId }
+    } catch (error) {
+      return {
+        ok: false,
+        platform: 'wecom',
+        targetId: chosen.id,
+        error: error instanceof Error ? error.message : 'send-failed',
+      }
+    }
+  }
+
+  private activeNotifyCandidates(sessionId?: string) {
+    const candidates: Array<{
+      id: string
+      conversationId: string
+      label: string
+      accountId: string
+      lastSeenAt: number
+      bot: SingleBotRuntimeController
+    }> = []
+    for (const bot of this.bots.values()) {
+      for (const target of bot.notifyTargets(sessionId)) {
+        candidates.push({ ...target, bot })
+      }
+    }
+    candidates.sort((left, right) => right.lastSeenAt - left.lastSeenAt)
+    return candidates
+  }
+
   async stop(): Promise<void> {
     if (this.stopped) return
     this.stopped = true
@@ -256,5 +404,6 @@ export class WeComRuntimeController {
     await Promise.all([...this.bots.values()].map(bot => bot.stop()))
     this.bots.clear()
     this.credentials.clear()
+    this.notifyReceipts.clear()
   }
 }

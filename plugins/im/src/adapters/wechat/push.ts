@@ -1,6 +1,7 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-session'
+import type { IMNotifySender } from '../../notify.js'
 import { WeChatPushError } from './delivery.js'
 import type { WeChatDelivery, WeChatPushRequest } from './delivery.js'
 export type { WeChatPushRequest, WeChatPushReceipt, WeChatRecipient } from './delivery.js'
@@ -14,10 +15,58 @@ declare module '@deepseek-ai/cordis' {
 export class WeChatPushService extends Service {
   constructor(ctx: Context, private readonly delivery: WeChatDelivery) { super(ctx, 'wechatPush') }
 
-  recipients() { return this.delivery.recipients() }
-  notify(request: WeChatPushRequest) { return this.delivery.notify(request) }
-  status(id: string) { return this.delivery.status(id) }
-  cancel(id: string) { return this.delivery.cancel(id) }
+  recipients(sessionId?: string) { return this.delivery.recipients(sessionId) }
+  notify(request: WeChatPushRequest, sessionId?: string, signal?: AbortSignal) {
+    return this.delivery.notify(request, sessionId, signal)
+  }
+  status(id: string, sessionId?: string) { return this.delivery.status(id, sessionId) }
+  cancel(id: string, sessionId?: string) { return this.delivery.cancel(id, sessionId) }
+}
+
+/** Bridge WeChatPushService into the unified IM notification service. */
+export function createWeChatNotifySender(push: Pick<WeChatPushService, 'recipients' | 'notify'>): IMNotifySender {
+  return {
+    platform: 'wechat',
+    listTargets(sessionId) {
+      return push.recipients(sessionId)
+        .filter(peer => peer.available)
+        .map(peer => ({
+          id: peer.recipientId,
+          platform: 'wechat' as const,
+          label: peer.owner
+            ? `WeChat owner (${peer.accountId})`
+            : `WeChat ${peer.userId} (${peer.accountId})`,
+          accountId: peer.accountId,
+        }))
+    },
+    ownsTarget(targetId, sessionId) {
+      return push.recipients(sessionId).some(peer => peer.recipientId === targetId)
+    },
+    async send(request, options) {
+      try {
+        const receipt = await push.notify({
+          text: request.text,
+          ...(request.targetId === undefined ? {} : { recipientId: request.targetId }),
+          ...(request.idempotencyKey === undefined ? {} : { idempotencyKey: request.idempotencyKey }),
+        }, options?.sessionId, options?.signal)
+        return {
+          ok: true,
+          platform: 'wechat',
+          targetId: receipt.recipientId,
+          receiptId: receipt.id,
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          platform: 'wechat',
+          ...(request.targetId === undefined ? {} : { targetId: request.targetId }),
+          error: error instanceof WeChatPushError
+            ? error.code
+            : error instanceof Error ? error.message : 'wechat-notify-failed',
+        }
+      }
+    },
+  }
 }
 
 export function installPushTools(ctx: Context, delivery: WeChatDelivery): void {

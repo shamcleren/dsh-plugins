@@ -1,6 +1,6 @@
 {
   "name": "@shamcleren/dsh-im",
-  "version": "0.1.26",
+  "version": "0.2.0",
   "description": "Unified personal workbench messaging with WeChat and WeCom adapters",
   "type": "module",
   "main": "lib/index.js",
@@ -13,6 +13,10 @@
     "./client": {
       "types": "./lib/client/index.d.ts",
       "default": "./lib/client.js"
+    },
+    "./notify": {
+      "types": "./lib/notify.d.ts",
+      "default": "./lib/notify.js"
     },
     "./wechat": {
       "types": "./lib/adapters/wechat/index.d.ts",
@@ -35,7 +39,6 @@
   },
   "files": [
     "lib/**/*.js",
-    "lib/**/*.js.map",
     "lib/**/*.d.ts",
     "cordis.patch.yml",
     "README.md",
@@ -66,7 +69,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsdown --config tsdown.client.config.ts",
+    "build": "rm -rf lib && tsc -p tsconfig.build.json && tsdown --config tsdown.client.config.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

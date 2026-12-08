@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.7.0",
+  "packageManager": "pnpm@11.28.0",
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
   },
@@ -14,6 +14,7 @@
     "setup": "node scripts/bootstrap.mjs",
     "build:macos": "node apps/macos/build.mjs",
     "test:macos": "node --test apps/macos/tests/*.test.mjs",
+    "market-index": "node scripts/generate-market-index.mjs",
     "typecheck": "tsc -p tsconfig.scripts.json --noEmit && pnpm --recursive run typecheck"
   },
   "devDependencies": {

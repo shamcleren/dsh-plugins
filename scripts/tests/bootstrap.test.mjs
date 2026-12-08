@@ -242,8 +242,11 @@ test('artifact tampering and catalog traversal fail before installing anything',
   await cp(join(repo, 'marketplace.json'), join(copy, 'marketplace.json'))
   const catalog = JSON.parse(await readFile(join(copy, 'marketplace.json')))
   const entry = catalog.plugins.find(p => p.id === 'trusted-marketplace')
+  const localPath = entry.artifact.path ?? 'artifacts/trusted-marketplace.tgz'
+  entry.artifact = { path: localPath, size: entry.artifact.size, sha256: entry.artifact.sha256 }
+  await writeFile(join(copy, 'marketplace.json'), JSON.stringify(catalog))
   await mkdir(join(copy, 'artifacts'))
-  await writeFile(join(copy, entry.artifact.path), 'tampered')
+  await writeFile(join(copy, localPath), 'tampered')
   await assert.rejects(releaseInfo(copy, { marketplace: true }), /SHA-256 mismatch/)
   entry.artifact.path = '../outside.tgz'
   await writeFile(join(copy, 'marketplace.json'), JSON.stringify(catalog))

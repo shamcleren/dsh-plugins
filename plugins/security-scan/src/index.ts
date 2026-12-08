@@ -34,6 +34,9 @@ import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import type {} from '@deepseek-ai/dsh-settings'
 import { scanWorkspace } from './scanner.js'
 import { registerHostRpc } from './host-rpc.js'
+import { isGitHubWorkspaceService, isIMNotifyService, lookupOptionalService, type OptionalGitHubWorkspaceService, type OptionalIMNotifyService } from './integrations.js'
+
+export type { OptionalGitHubWorkspaceService, OptionalIMNotifyService } from './integrations.js'
 
 export const name = 'security-scan'
 const EXCLUDE_TOOL = 'dsh_security_scan_exclude_findings'
@@ -93,12 +96,30 @@ export function apply(ctx: Context, config: Config | Volatile<Config> = {}): voi
   })
   let reportOrigin: (() => string) | undefined
   ctx.inject(['webServer'], webCtx => {
-    const owned = () => 'http://127.0.0.1:' + webCtx.webServer.port
+    const owned = () => {
+      const host = webCtx.webServer.host
+      const displayHost = !host || host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '[::1]' : host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+      return `http://${displayHost}:${webCtx.webServer.port}`
+    }
     reportOrigin = owned
     webCtx.effect(() => () => { if (reportOrigin === owned) reportOrigin = undefined }, 'security-scan: report navigation')
   })
+  let imNotify: OptionalIMNotifyService | undefined
+  ctx.inject(['imNotify' as never], (imCtx: Context) => {
+    const owned = lookupOptionalService(imCtx, 'imNotify', isIMNotifyService)
+    if (!owned) return
+    imNotify = owned
+    imCtx.effect(() => () => { if (imNotify === owned) imNotify = undefined }, 'security-scan: optional im notify')
+  })
+  let githubWorkspace: OptionalGitHubWorkspaceService | undefined
+  ctx.inject(['githubWorkspace' as never], (ghCtx: Context) => {
+    const owned = lookupOptionalService(ghCtx, 'githubWorkspace', isGitHubWorkspaceService)
+    if (!owned) return
+    githubWorkspace = owned
+    ghCtx.effect(() => () => { if (githubWorkspace === owned) githubWorkspace = undefined }, 'security-scan: optional github workspace')
+  })
   let tasks: SecurityTasks | undefined
-  const taskReady = SecurityTasks.open({ models: () => models ? models() : Promise.resolve({ models: [], partial: true }), reportLink: id => reportOrigin ? reportOrigin() + '/#dsh-security-report=' + id : undefined, toolchains, session: () => sessionMirror, root: dirname(defaultReportsRoot()),
+  const taskReady = SecurityTasks.open({ models: () => models ? models() : Promise.resolve({ models: [], partial: true }), imNotify: () => imNotify ?? lookupOptionalService(ctx, 'imNotify', isIMNotifyService), githubWorkspace: () => githubWorkspace ?? lookupOptionalService(ctx, 'githubWorkspace', isGitHubWorkspaceService), reportLink: id => reportOrigin ? reportOrigin() + '/#dsh-security-report=' + id : undefined, toolchains, session: () => sessionMirror, root: dirname(defaultReportsRoot()),
     agentContext: () => {
       const owned = native, presets = owned?.agentPresets
       return { ...(owned && presets ? { native: owned, keepSession: true, preset: { id: SECURITY_PRESET, async mount(agentCtx: Context) { await presets.mount(agentCtx, SECURITY_PRESET) } } } : {}), ...(selection ? { selection: selection() } : {}) }
@@ -110,7 +131,6 @@ export function apply(ctx: Context, config: Config | Volatile<Config> = {}): voi
   })
   void taskReady.then(service => { tasks = service }).catch(() => { ctx.logger.warn('Security task store unavailable; check its ownership lock and permissions.') })
   ctx.effect(() => async () => { try { const service = await taskReady; if (tasks === service) tasks = undefined; await service.close() } catch { ctx.logger.warn('Security task shutdown did not complete; inspect its owner lock before restarting.') } }, 'security-scan: task manager')
-  if (ctx.webServer.host !== '127.0.0.1') throw new Error('Plugin management requires a loopback Web server')
   registerHostRpc(ctx, SECURITY_CHANNEL, createSecurityRpc(taskReady, () => { ctx.logger.warn('Security workspace request failed.') }))
   ctx.on('tools/result', (exec, result) => {
     const workspace = exec.agent?.session.header.cwd

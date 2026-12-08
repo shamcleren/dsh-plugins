@@ -2,22 +2,42 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MarketplaceService } from '../src/service.ts'
 import { OAuthCallbackListener } from '../src/oauth-callback.ts'
 import { GongfengOAuthController } from '../src/oauth.ts'
 import { runCommand } from '../src/command.ts'
 
+const GITLAB_ORIGIN = 'https://git.company.example/'
+const OAUTH_CLIENT_ID = 'fixture-oauth-client'
+
 const paths = vi.hoisted(() => ({ home: '' }))
-vi.mock('@deepseek-ai/cordis', async importOriginal => ({ ...await importOriginal<object>(),
+vi.mock('@deepseek-ai/cordis', async importOriginal => ({
+  ...await importOriginal<object>(),
   Service: class { constructor(readonly ctx: unknown) {} },
 }))
 vi.mock('@deepseek-ai/dsh-home-paths', () => ({ resolveDshHome: () => paths.home }))
 vi.mock('../src/command.ts', () => ({ runCommand: vi.fn() }))
 
-afterEach(async () => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (paths.home) await rm(paths.home, { recursive: true, force: true }) })
+afterEach(async () => {
+  vi.clearAllMocks()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  if (paths.home) await rm(paths.home, { recursive: true, force: true })
+})
 
-async function fixture(profileName = 'web', source = 'gongfeng') {
+interface RegisteredRoute {
+  kind: string
+  path: string
+  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>
+}
+
+async function fixture(
+  profileName = 'web',
+  source: 'gitlab' | 'github' = 'gitlab',
+  overrides: { config?: Record<string, unknown>; host?: string; port?: number } = {},
+) {
   paths.home = await mkdtemp(join(tmpdir(), 'marketplace-source-'))
   const dir = join(paths.home, 'profiles', profileName)
   await mkdir(dir, { recursive: true })
@@ -27,20 +47,34 @@ async function fixture(profileName = 'web', source = 'gongfeng') {
     removeBundle: vi.fn(async () => ({ application: 'applied', stage: 'remove' })),
     setBundleEnabled: vi.fn(async () => ({ application: 'applied', stage: 'enable' })),
   }
-  const config: Record<string, unknown> = source === 'gongfeng' ? { baseUrl: 'https://gitlab.example.com/', repository: 'shamcleren/dsh-plugin' } : {}
+  const config: Record<string, unknown> = overrides.config ?? (
+    source === 'gitlab'
+      ? { baseUrl: GITLAB_ORIGIN, gitlabBaseUrl: GITLAB_ORIGIN, oauthClientId: OAUTH_CLIENT_ID, repository: 'shamcleren/dsh-plugin' }
+      : {}
+  )
   const update = vi.fn(async (_ns, value) => { Object.assign(config, value) })
   const describe = vi.fn(async () => ({ configured: false, writable: true }))
+  let callbackRoute: RegisteredRoute | undefined
+  const register = vi.fn((route: RegisteredRoute) => { callbackRoute = route; return () => undefined })
   const ctx = {
     profileContext: { name: profileName, dir, installAnchor: join(process.cwd(), 'package.json') },
     pluginManager: manager,
     credentials: { describe },
     effect: (callback: () => unknown) => { callback() },
-    webServer: { port: 3187, register: vi.fn() },
+    webServer: { host: overrides.host ?? '127.0.0.1', port: overrides.port ?? 3187, register },
     inject: (_keys: unknown, callback: (scope: unknown) => void) => callback({
       settings: { update }, effect: (callback: () => unknown) => { callback() },
     }),
   }
-  return { service: new MarketplaceService(ctx as never, config), config, update, describe, manager, dir }
+  return {
+    service: new MarketplaceService(ctx as never, config),
+    config,
+    update,
+    describe,
+    manager,
+    dir,
+    callbackRoute: () => callbackRoute,
+  }
 }
 
 it('saves only the selected authorized repository and automatically resolves its default branch', async () => {
@@ -48,33 +82,99 @@ it('saves only the selected authorized repository and automatically resolves its
   const read = vi.spyOn(GongfengOAuthController.prototype, 'repository').mockResolvedValue({
     id: 12, name: 'plugins', path: 'team/plugins', defaultBranch: 'develop',
   })
-  await f.service.configure({ repositoryUrl: 'https://gitlab.example.com/team/plugins.git' })
+  await f.service.configure({ repositoryUrl: GITLAB_ORIGIN + 'team/plugins.git' })
   expect(read.mock.calls[0]?.[1]).toBe('team/plugins')
-  expect(f.update).toHaveBeenCalledExactlyOnceWith('trusted-marketplace', { baseUrl: 'https://gitlab.example.com/', repository: 'team/plugins', ref: 'develop' })
+  expect(f.update).toHaveBeenCalledExactlyOnceWith('trusted-marketplace', { baseUrl: GITLAB_ORIGIN, repository: 'team/plugins', ref: 'develop' })
 })
 
 it('failed access or an empty repository cannot overwrite the previous source', async () => {
   const f = await fixture()
   const read = vi.spyOn(GongfengOAuthController.prototype, 'repository').mockRejectedValue(new Error('403'))
-  await expect(f.service.configure({ repositoryUrl: 'https://gitlab.example.com/team/denied' })).rejects.toThrow('403')
+  await expect(f.service.configure({ repositoryUrl: GITLAB_ORIGIN + 'team/denied' })).rejects.toThrow('403')
   read.mockResolvedValue({ id: 12, name: 'empty', path: 'team/empty' })
-  await expect(f.service.configure({ repositoryUrl: 'https://gitlab.example.com/team/empty' })).rejects.toThrow('default branch')
+  await expect(f.service.configure({ repositoryUrl: GITLAB_ORIGIN + 'team/empty' })).rejects.toThrow('default branch')
   expect(f.update).not.toHaveBeenCalled()
 })
 
-it('uses the registered callback port independently of the Host port, without changing the saved source', async () => {
+it('uses the configured OAuth clientId and loopback callback port independently of the Host port', async () => {
   const f = await fixture()
   const listen = vi.spyOn(OAuthCallbackListener.prototype, 'start').mockResolvedValue()
-  const flow = await f.service.beginOAuth({ repositoryUrl: 'https://gitlab.example.com/team/plugins' })
+  const flow = await f.service.beginOAuth({ repositoryUrl: GITLAB_ORIGIN + 'team/plugins' })
   const url = new URL(flow.authorizationUrl)
-  expect(url.searchParams.get('client_id')).toBe('78a69ee90433425fbd1cad0fe687c2e6')
+  expect(url.searchParams.get('client_id')).toBe(OAUTH_CLIENT_ID)
   expect(url.searchParams.get('redirect_uri')).toBe('http://127.0.0.1:3080/oauth/gongfeng/callback')
   expect(listen).toHaveBeenCalledOnce()
   expect(f.update).not.toHaveBeenCalled()
-  await expect(f.service.beginOAuth({ repositoryUrl: 'https://other.example/team/plugins' })).rejects.toThrow()
+  await expect(f.service.beginOAuth({ repositoryUrl: 'https://other.example/team/plugins' })).rejects.toMatchObject({ code: 'source-untrusted' })
 })
 
-it('connects a public GitHub repository without Gongfeng OAuth and reads its catalog', async () => {
+it('rejects gitlab.example.com under default configuration with source-untrusted', async () => {
+  const f = await fixture('web', 'github')
+  const state = await f.service.state()
+  expect(state.gitlabBaseUrl).toBeUndefined()
+  expect(state.gongfengBaseUrl).toBeUndefined()
+  expect(state.oauthClientConfigured).toBe(false)
+  await expect(f.service.beginOAuth({ repositoryUrl: 'https://gitlab.example.com/team/plugins' }))
+    .rejects.toMatchObject({ code: 'source-untrusted' })
+  await expect(f.service.configure({ repositoryUrl: 'https://gitlab.example.com/team/plugins' }))
+    .rejects.toMatchObject({ code: 'source-untrusted' })
+})
+
+it('rejects self-hosted GitLab OAuth when oauthClientId is not configured without binding port 3080', async () => {
+  const f = await fixture('web', 'gitlab', { config: { gitlabBaseUrl: GITLAB_ORIGIN } })
+  const listen = vi.spyOn(OAuthCallbackListener.prototype, 'start').mockResolvedValue()
+  expect((await f.service.state()).oauthClientConfigured).toBe(false)
+  await expect(f.service.beginOAuth({ repositoryUrl: GITLAB_ORIGIN + 'team/plugins' }))
+    .rejects.toMatchObject({ code: 'oauth-unconfigured' })
+  await expect(f.service.configure({ repositoryUrl: GITLAB_ORIGIN + 'team/plugins' }))
+    .rejects.toMatchObject({ code: 'oauth-unconfigured' })
+  expect(listen).not.toHaveBeenCalled()
+})
+
+it('accepts legacy gongfengBaseUrl alongside gitlabBaseUrl for backwards-compatible config reading', async () => {
+  const legacyOrigin = 'https://legacy.company.example/'
+  const f = await fixture('web', 'gitlab', { config: { gongfengBaseUrl: legacyOrigin, oauthClientId: OAUTH_CLIENT_ID } })
+  const listen = vi.spyOn(OAuthCallbackListener.prototype, 'start').mockResolvedValue()
+  expect(await f.service.state()).toMatchObject({
+    host: 'github',
+    gitlabBaseUrl: legacyOrigin,
+    gongfengBaseUrl: legacyOrigin,
+    oauthClientConfigured: true,
+  })
+  const flow = await f.service.beginOAuth({ repositoryUrl: legacyOrigin + 'team/plugins' })
+  expect(new URL(flow.authorizationUrl).origin).toBe('https://legacy.company.example')
+  expect(listen).toHaveBeenCalledOnce()
+})
+
+it('starts the 127.0.0.1 callback listener when WebServer binds ::1 even on port 3080, and guards webServer callback to 127.0.0.1', async () => {
+  const ipv6 = await fixture('web', 'gitlab', { host: '::1', port: 3080 })
+  const listen = vi.spyOn(OAuthCallbackListener.prototype, 'start').mockResolvedValue()
+  await ipv6.service.beginOAuth({ repositoryUrl: GITLAB_ORIGIN + 'team/plugins' })
+  expect(listen).toHaveBeenCalledOnce()
+
+  const route = ipv6.callbackRoute()
+  expect(route).toBeDefined()
+  const writeHead = vi.fn()
+  const end = vi.fn()
+  await route!.handler(
+    { method: 'GET', url: '/oauth/gongfeng/callback', headers: { host: '127.0.0.1:3080' }, socket: { remoteAddress: '10.0.0.5' } } as unknown as IncomingMessage,
+    { writeHead, end } as unknown as ServerResponse,
+  )
+  expect(writeHead).toHaveBeenCalledWith(403, expect.any(Object))
+
+  writeHead.mockClear()
+  end.mockClear()
+  await route!.handler(
+    { method: 'GET', url: '/oauth/gongfeng/callback', headers: { host: '127.0.0.1:3080' }, socket: { remoteAddress: '127.0.0.1' } } as unknown as IncomingMessage,
+    { writeHead, end } as unknown as ServerResponse,
+  )
+  expect(writeHead).toHaveBeenCalledWith(400, expect.objectContaining({ 'content-type': 'text/html; charset=utf-8' }))
+  const html = String(end.mock.calls[0]?.[0] ?? '')
+  expect(html).toContain('Authorization failed')
+  expect(html).toContain('授权失败')
+})
+
+it('connects a public GitHub repository without OAuth and reads its catalog', async () => {
   const f = await fixture()
   const catalog = Buffer.from(JSON.stringify({ schemaVersion: 1, plugins: [] }))
   const gongfeng = vi.spyOn(GongfengOAuthController.prototype, 'repository')
@@ -94,17 +194,16 @@ it('connects a public GitHub repository without Gongfeng OAuth and reads its cat
   await expect(f.service.beginOAuth({ repositoryUrl: 'https://github.com/shamcleren/dsh-plugins' })).rejects.toThrow(/without OAuth/)
 })
 
-it('retains a legacy Host-configured Gongfeng origin across a switch to GitHub and back', async () => {
-  const f = await fixture()
+it('retains a legacy Host-configured self-hosted GitLab origin across a switch to GitHub and back', async () => {
   const origin = 'https://code.company.example/'
-  f.config.baseUrl = origin
+  const f = await fixture('web', 'gitlab', { config: { baseUrl: origin, oauthClientId: OAUTH_CLIENT_ID, repository: 'team/plugins' } })
   const read = vi.spyOn(GongfengOAuthController.prototype, 'repository').mockResolvedValue({
     id: 12, name: 'plugins', path: 'team/plugins', defaultBranch: 'develop',
   })
-  expect(await f.service.state()).toMatchObject({ host: 'gongfeng', gongfengBaseUrl: origin })
+  expect(await f.service.state()).toMatchObject({ host: 'gongfeng', gitlabBaseUrl: origin, gongfengBaseUrl: origin })
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ default_branch: 'main' })))
   await f.service.configure({ repositoryUrl: 'https://github.com/shamcleren/dsh-plugins' })
-  expect(f.config.gongfengBaseUrl).toBe(origin)
+  expect(f.config.gitlabBaseUrl).toBe(origin)
   await f.service.configure({ repositoryUrl: origin + 'team/plugins' })
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: origin, trustedOrigin: origin }), 'team/plugins')
   expect(await f.service.state()).toMatchObject({ host: 'gongfeng', baseUrl: origin })
@@ -171,7 +270,6 @@ it('refetches the Catalog after an installed plugin changes without changing DSH
   expect(remote).toHaveBeenCalledTimes(2)
 })
 
-
 it.each(['web', 'desktop'])('installs verified artifacts with the %s manager and preserves required layer order', async profile => {
   const f = await fixture(profile)
   const bytes = Buffer.from('verified fixture'), sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -201,8 +299,12 @@ it.each(['web', 'desktop'])('installs verified artifacts with the %s manager and
   expect(f.manager.setBundleEnabled).toHaveBeenCalledTimes(1)
 })
 
-
 it('defaults new workbenches to the public GitHub main repository', async () => {
   const f = await fixture('web', 'github')
-  expect(await f.service.state()).toMatchObject({ host: 'github', repository: 'shamcleren/dsh-plugins', ref: 'main' })
+  expect(await f.service.state()).toMatchObject({
+    host: 'github',
+    repository: 'shamcleren/dsh-plugins',
+    ref: 'main',
+    oauthClientConfigured: false,
+  })
 })

@@ -6,6 +6,9 @@ installation=${DSH_PLUGIN_DIR:-"$repository/dist"}
 if [ "${1:-}" = --dir ]; then
   [ -n "${2:-}" ] || { printf '%s\n' '--dir requires a directory' >&2; exit 1; }
   installation=$2
+elif [ "${1#--dir=}" != "${1:-}" ]; then
+  installation=${1#--dir=}
+  [ -n "$installation" ] || { printf '%s\n' '--dir requires a directory' >&2; exit 1; }
 fi
 unset NODE_OPTIONS NODE_PATH
 if [ -x "$installation/node/bin/node" ] && "$installation/node/bin/node" --version >/dev/null 2>&1; then

@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { readLivePackets } from '../src/client/live-stream.ts'
 import { chromium } from 'playwright'
 import { beforeAll, afterAll, expect, it } from 'vitest'
-import { AgentBrowser } from '../src/agent-browser.ts'
+import { AgentBrowser, DEFAULT_READ_LABELS } from '../src/agent-browser.ts'
 import { Site } from '../src/site.ts'
 import { startFixture } from '../scripts/fixture.mjs'
 
@@ -262,5 +262,51 @@ it('pushes changing Chromium frames over one connection and rejects coordinates 
     abort.abort(); await stream.catch(() => {})
     const closed = once(server, 'close'); server.close(); server.closeAllConnections(); await closed
     await adapter.restoreViewport()
+  }
+}, 20_000)
+
+it('uses neutral default read-only labels, honors site.readOnlyLabels, and keeps destructive labels blocked', async () => {
+  expect(DEFAULT_READ_LABELS).toEqual(['Details', 'View', 'Search', 'Back', 'Overview', '查看详情', '详情', '返回', '搜索'])
+  const genericContext = await browser.newContext({ serviceWorkers: 'block' })
+  const genericPage = await genericContext.newPage()
+  const genericSite = Site.parse({
+    name: 'Generic Ops Portal',
+    url: fixture.origin + '/agents',
+    allowedOrigins: [fixture.origin],
+    readOnlyLabels: ['Inspect Pipeline', 'Save'],
+  })
+  const genericAdapter = new AgentBrowser(
+    { read: async () => {}, sessionState: () => ({ page: genericPage }), closePage: async () => genericPage.close() },
+    'generic-labels',
+    genericSite,
+  )
+  try {
+    await genericAdapter.act({ action: 'open' }, new AbortController().signal)
+    await genericPage.setContent(`<main>
+      <button onclick="document.querySelector('#out').textContent='details-clicked'">Details</button>
+      <button onclick="document.querySelector('#out').textContent='overview-clicked'">Overview</button>
+      <button onclick="document.querySelector('#out').textContent='pipeline-clicked'">Inspect Pipeline</button>
+      <button onclick="document.querySelector('#out').textContent='legacy-clicked'">去配置调试</button>
+      <button onclick="document.querySelector('#out').textContent='save-clicked'">Save</button>
+      <p id="out">initial</p>
+    </main>`)
+    let observed = await genericAdapter.act({ action: 'observe' }, new AbortController().signal)
+    const find = label => observed.controls.find(control => control.label === label)
+    expect(find('Details')).toMatchObject({ canClick: true, purpose: 'navigation' })
+    expect(find('Overview')).toMatchObject({ canClick: true, purpose: 'navigation' })
+    expect(find('Inspect Pipeline')).toMatchObject({ canClick: true, purpose: 'navigation' })
+    // Hardcoded Chinese agent-market labels are NOT allowed unless explicitly configured.
+    expect(find('去配置调试')).toMatchObject({ canClick: false, purpose: 'readonly' })
+    // Destructive labels stay forbidden even if added to readOnlyLabels.
+    expect(find('Save')).toMatchObject({ canClick: false, purpose: 'readonly' })
+    await expect(genericAdapter.act({ action: 'click', observation_id: observed.id, ref: find('去配置调试').ref }, new AbortController().signal)).rejects.toThrow('read-only')
+    await expect(genericAdapter.act({ action: 'click', observation_id: observed.id, ref: find('Save').ref }, new AbortController().signal)).rejects.toThrow('read-only')
+    observed = await genericAdapter.act({ action: 'click', observation_id: observed.id, ref: find('Details').ref }, new AbortController().signal)
+    expect(observed.text).toContain('details-clicked')
+    observed = await genericAdapter.act({ action: 'click', observation_id: observed.id, ref: find('Inspect Pipeline').ref }, new AbortController().signal)
+    expect(observed.text).toContain('pipeline-clicked')
+  } finally {
+    await genericAdapter.close()
+    await genericContext.close()
   }
 }, 20_000)

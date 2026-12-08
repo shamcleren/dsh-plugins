@@ -78,10 +78,13 @@ final class MainWindowController: NSWindowController, WKUIDelegate, WKNavigation
     guard action == "openExternal",
           let rawURL = body["url"] as? String,
           let url = URL(string: rawURL),
-          url.scheme == "https",
-          url.host == "gitlab.example.com",
-          url.path == "/oauth/authorize" else { return }
+          ExternalOAuthPolicy.allows(url) else { return }
     openExternal(url)
+  }
+
+  func reloadPage() {
+    guard !webView.isHidden else { return }
+    webView.reload()
   }
 
   func showStatus(_ message: String, isError: Bool) {
@@ -172,6 +175,84 @@ final class MainWindowController: NSWindowController, WKUIDelegate, WKNavigation
       break
     }
     return nil
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    runJavaScriptAlertPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping () -> Void
+  ) {
+    let alert = NSAlert()
+    alert.messageText = message
+    alert.addButton(withTitle: "OK")
+    if let window {
+      alert.beginSheetModal(for: window) { _ in completionHandler() }
+    } else {
+      alert.runModal()
+      completionHandler()
+    }
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    runJavaScriptConfirmPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping (Bool) -> Void
+  ) {
+    let alert = NSAlert()
+    alert.messageText = message
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Cancel")
+    if let window {
+      alert.beginSheetModal(for: window) { response in
+        completionHandler(response == .alertFirstButtonReturn)
+      }
+    } else {
+      completionHandler(alert.runModal() == .alertFirstButtonReturn)
+    }
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    runJavaScriptTextInputPanelWithPrompt prompt: String,
+    defaultText: String?,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping (String?) -> Void
+  ) {
+    let alert = NSAlert()
+    alert.messageText = prompt
+    let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+    input.stringValue = defaultText ?? ""
+    alert.accessoryView = input
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Cancel")
+    if let window {
+      alert.beginSheetModal(for: window) { response in
+        completionHandler(response == .alertFirstButtonReturn ? input.stringValue : nil)
+      }
+    } else {
+      completionHandler(alert.runModal() == .alertFirstButtonReturn ? input.stringValue : nil)
+    }
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    runOpenPanelWith parameters: WKOpenPanelParameters,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping ([URL]?) -> Void
+  ) {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = parameters.allowsDirectories
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+    if let window {
+      panel.beginSheetModal(for: window) { response in
+        completionHandler(response == .OK ? panel.urls : nil)
+      }
+    } else {
+      completionHandler(panel.runModal() == .OK ? panel.urls : nil)
+    }
   }
 
   private func configureContent(in window: NSWindow) {
@@ -285,5 +366,23 @@ enum NativeBridgePolicy {
   static func allows(scheme: String, host: String, port: Int, serviceURL: URL?) -> Bool {
     scheme == "http" && host == "127.0.0.1"
       && serviceURL?.scheme == scheme && serviceURL?.host == host && serviceURL?.port == port
+  }
+}
+
+enum ExternalOAuthPolicy {
+  private static let allowedPaths: Set<String> = ["/oauth/authorize", "/login/oauth/authorize"]
+  private static let blockedHosts: Set<String> = ["127.0.0.1", "localhost", "::1", "gitlab.example.com"]
+
+  static func allows(_ url: URL) -> Bool {
+    guard url.scheme == "https",
+          url.user == nil,
+          url.password == nil,
+          let host = url.host?.lowercased(),
+          !host.isEmpty,
+          !blockedHosts.contains(host),
+          allowedPaths.contains(url.path) else {
+      return false
+    }
+    return true
   }
 }

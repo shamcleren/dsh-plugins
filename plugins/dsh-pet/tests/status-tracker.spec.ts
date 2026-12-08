@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import { PetStatusTracker } from '../src/status.js'
+import { MAX_SESSION_RECORDS, PetStatusTracker, resolveStatusLocale } from '../src/status.js'
 import type { PetDisplay } from '../src/shared/state.js'
 
 type Handler = (...args: any[]) => unknown
@@ -218,6 +218,112 @@ describe('PetStatusTracker state machine', () => {
 
     tracker.acknowledge('s1')
     expect(tracker.currentDisplay()).toEqual({ state: 'idle', bubble: null, tasks: [] })
+    tracker.dispose()
+  })
+
+  it('caps tracked session records by evicting oldest idle then finished sessions', () => {
+    const { ctx, handlers } = makeCtx()
+    const tracker = new PetStatusTracker(ctx, { maxRecords: 3 })
+    tracker.start(() => {})
+
+    const makeSession = (id: string) => ({ id, header: { cwd: `/tmp/${id}` } }) as unknown as Session
+
+    // s-idle becomes idle after being acknowledged; s-review stays finished; s-active stays running.
+    endTurnOn(handlers, makeSession('s-idle'), 'completed')
+    tracker.acknowledge('s-idle')
+    endTurnOn(handlers, makeSession('s-review'), 'completed')
+    turnOn(handlers, makeSession('s-active'), { type: 'turn/start', data: {} } as unknown as SessionEvent)
+    expect(tracker.recordCount).toBe(3)
+
+    // Adding a 4th session evicts the idle session first, keeping both active and finished tasks.
+    turnOn(handlers, makeSession('s-new-1'), { type: 'turn/start', data: {} } as unknown as SessionEvent)
+    expect(tracker.recordCount).toBe(3)
+    expect(tracker.currentDisplay().tasks.map(t => t.id).sort()).toEqual(['s-active', 's-new-1', 's-review'])
+
+    // Adding a 5th session (no idle records left) evicts the oldest finished session (s-review).
+    turnOn(handlers, makeSession('s-new-2'), { type: 'turn/start', data: {} } as unknown as SessionEvent)
+    expect(tracker.recordCount).toBe(3)
+    expect(tracker.currentDisplay().tasks.map(t => t.id).sort()).toEqual(['s-active', 's-new-1', 's-new-2'])
+
+    // Even when all sessions stay active, the map never grows past the cap.
+    turnOn(handlers, makeSession('s-new-3'), { type: 'turn/start', data: {} } as unknown as SessionEvent)
+    expect(tracker.recordCount).toBe(3)
+    expect(tracker.currentDisplay().tasks.map(t => t.id).sort()).toEqual(['s-new-1', 's-new-2', 's-new-3'])
+    tracker.dispose()
+  })
+
+  it('enforces the default 100-record cap under long-running session churn', () => {
+    const { ctx, handlers } = makeCtx()
+    const tracker = new PetStatusTracker(ctx)
+    tracker.start(() => {})
+
+    for (let i = 0; i < MAX_SESSION_RECORDS + 35; i++) {
+      const s = { id: `session-${i}`, header: { cwd: '/tmp/proj' } } as unknown as Session
+      endTurnOn(handlers, s, 'completed')
+      tracker.acknowledge(s.id)
+    }
+
+    expect(tracker.recordCount).toBe(MAX_SESSION_RECORDS)
+    tracker.dispose()
+  })
+
+  it('supports English status copy via locale configuration', async () => {
+    expect(resolveStatusLocale('en_US.UTF-8')).toBe('en')
+    expect(resolveStatusLocale('zh_CN.UTF-8')).toBe('zh')
+    expect(resolveStatusLocale(undefined)).toBe('zh')
+
+    const { ctx, handlers } = makeCtx()
+    let now = 2_000_000
+    const tracker = new PetStatusTracker(ctx, { now: () => now, locale: 'en' })
+    tracker.start(() => {})
+
+    turn(handlers, { type: 'turn/start', data: { turn: 1 } } as unknown as SessionEvent)
+    turn(handlers, {
+      type: 'user/message',
+      data: {
+        id: 'm1',
+        role: 'user',
+        source: { kind: 'user' },
+        content: [{ type: 'text', text: 'Ship version 0.3.0' }],
+      },
+    } as unknown as SessionEvent)
+    turn(handlers, {
+      type: 'todo/write',
+      data: {
+        todos: [
+          { content: 'Audit routes', status: 'completed' },
+          { content: 'Run full test suite', status: 'in_progress' },
+        ],
+      },
+    } as unknown as SessionEvent)
+    now += 40_000
+
+    const runningTask = tracker.currentDisplay().tasks[0]!
+    expect(runningTask.stage).toBe('Preparing')
+    expect(runningTask.summary).toBe('Current: Run full test suite')
+    expect(runningTask.detail).toBe('proj · 1/2 steps · Running 40s')
+    expect(runningTask.action).toBe('View progress')
+
+    // Approval fallback uses English copy.
+    const approvalHandler = handlers.get('approval/request')!
+    let release!: () => void
+    const pending = approvalHandler(
+      { agent: { id: 'a1' }, toolName: 'bash' },
+      () => new Promise<void>(resolve => { release = resolve }),
+    )
+    const approvalTask = tracker.currentDisplay().tasks[0]!
+    expect(approvalTask.stage).toBe('Needs input')
+    expect(approvalTask.summary).toBe('Approval required for bash')
+    expect(approvalTask.action).toBe('Respond')
+    release()
+    await pending
+
+    // Completed turn uses English review copy.
+    endTurn(handlers, 'completed')
+    const reviewTask = tracker.currentDisplay().tasks[0]!
+    expect(reviewTask.stage).toBe('Ready')
+    expect(reviewTask.summary).toBe('Result is ready; click to open the session')
+    expect(reviewTask.action).toBe('View result')
     tracker.dispose()
   })
 })

@@ -3,11 +3,29 @@ import { AgentPanel, BrowserOverlay } from '../../src/client/AgentPanel.js'
 import { agentStyles } from '../../src/client/agent-styles.js'
 import { importedStyles } from '../../src/client/styles.js'
 import { agentZh } from '../../src/agent-locales.js'
-import type { AgentState, AgentRemote } from '../../src/agent-contract.js'
+import type { AgentState, AgentRemote, ManagedSiteInfo } from '../../src/agent-contract.js'
 
 // Synthetic UI fixture. No model, account or external website is used here.
+let managedSites: ManagedSiteInfo[] = [{
+  id: 'portal-main',
+  source: 'config',
+  site: {
+    id: 'portal-main',
+    name: '服务市场 · 交互验收',
+    url: 'https://portal.example.test/agents',
+    allowedOrigins: ['https://portal.example.test'],
+    readOnlyLabels: ['Details'],
+  },
+}]
+let defaultSiteId: string | undefined = 'portal-main'
+const summaries = () => managedSites.map(entry => ({
+  id: entry.id, name: entry.site.name, url: entry.site.url, source: entry.source,
+  executionModes: (entry.site.execution ?? []).map(r => r.mode), approvalEnabled: !!(entry.site.approvalPaths?.length),
+}))
+
 let value: AgentState = {
-  sessionId: 'ui-review', configured: true, siteName: '服务市场 · 交互验收', phase: 'ready', agentRunning: false,
+  sessionId: 'ui-review', configured: true, siteId: 'portal-main', siteName: '服务市场 · 交互验收', defaultSiteId,
+  sites: summaries(), phase: 'ready', agentRunning: false,
   operation: '', view: 'table', title: '查询结果', browserReady: true, revision: 1, generation: '00000000-0000-4000-8000-000000000001',
   executionEnabled: true, executionModes: ['debug', 'use'], executions: [],
   listing: { id: '00000000-0000-4000-8000-000000000002', url: 'https://portal.example.test/agents', title: 'Agents', text: '', controls: [], capturedAt: '2026-11-23T08:00:00Z', truncated: false, recordsState: 'ready', records: [
@@ -35,6 +53,38 @@ const remote: AgentRemote = {
   state: async () => { if (offline) throw new Error('offline'); return structuredClone(value) },
   call: async (method, payload) => {
     calls.push({ method, payload }); const input = payload as Record<string, any>
+    if (method === 'listSites') return { sites: structuredClone(managedSites), defaultSiteId }
+    if (method === 'saveSite') {
+      const site = input.site
+      const id = site.id || site.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'site-' + (managedSites.length + 1)
+      const entry: ManagedSiteInfo = { id, source: 'user', site: { ...site, id } }
+      if (input.previousId) {
+        const idx = managedSites.findIndex(item => item.id === input.previousId)
+        if (idx >= 0) managedSites[idx] = entry
+      } else {
+        managedSites.push(entry)
+      }
+      if (input.setDefault) defaultSiteId = id
+      patch({ configured: true, defaultSiteId, sites: summaries(), ...(input.activate ? { siteId: id, siteName: entry.site.name } : {}) })
+      return { site: entry, sites: structuredClone(managedSites), defaultSiteId }
+    }
+    if (method === 'deleteSite') {
+      managedSites = managedSites.filter(item => item.id !== input.siteId)
+      if (defaultSiteId === input.siteId) defaultSiteId = managedSites[0]?.id
+      patch({ configured: managedSites.length > 0, defaultSiteId, sites: summaries() })
+      return { sites: structuredClone(managedSites), defaultSiteId }
+    }
+    if (method === 'selectSite') {
+      const found = managedSites.find(item => item.id === input.siteId)
+      if (!found) throw new Error('unknown-site')
+      if (input.setDefault) defaultSiteId = found.id
+      if (input.switchSession === false) {
+        patch({ defaultSiteId, sites: summaries() })
+        return { defaultSiteId, sites: structuredClone(managedSites) }
+      }
+      patch({ configured: true, siteId: found.id, siteName: found.site.name, defaultSiteId, sites: summaries() })
+      return structuredClone(value)
+    }
     if (method === 'approve' || method === 'cancelApproval') patch({ phase: 'ready', review: undefined })
     if (method === 'view') patch({ view: input.view })
     if (method === 'answer') { patch({ phase: 'queued', question: undefined }); return }

@@ -1,6 +1,6 @@
 {
   "name": "@shamcleren/dsh-security-scan",
-  "version": "0.18.3",
+  "version": "0.19.0",
   "description": "DSH plugin: local Python, Go and JavaScript/TypeScript security scanning with offline reports, an optional runtime baseline and evidence-based AI review",
   "keywords": [
     "dsh-plugin",
@@ -23,7 +23,7 @@
     "url": "git+https://github.com/shamcleren/dsh-security-scan.git"
   },
   "type": "module",
-  "packageManager": "pnpm@11.7.0",
+  "packageManager": "pnpm@11.28.0",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "exports": {
@@ -77,7 +77,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsdown --config tsdown.client.config.ts",
+    "build": "rm -rf lib && tsc -p tsconfig.build.json && tsdown --config tsdown.client.config.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:ui": "node tests/smoke-ui.mjs"

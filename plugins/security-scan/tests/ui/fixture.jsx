@@ -22,7 +22,7 @@ if (chain) findings.splice(0, findings.length, findings[0], { ...findings[1], se
 const actions = { findings, run: chain ? { ...run, trigger: 'repair', previousReportId: taskId, repairSessionId: 'repair-session' } : run, repairable: true, ...(chain ? { repairChain: { sessionId: 'repair-session', round: 2 }, comparison: { previousId: taskId, comparable: true, items: [{ ...findings[0], change: 'remaining' }, { ...runtime, change: 'added' }, { ...findings[1], id: 'fixed', title: '路径拼接未校验', change: 'notObserved' }] } } : {}), repairMode: 'pr', prPreview: { repositoryUrl: 'https://github.com/example/project', base: 'main', commit: 'a'.repeat(40), revision: 'b'.repeat(64) } }
 const remote = {
   state: async () => { if (controls.offline) throw new Error('offline'); return structuredClone(state) },
-  models: async () => ({ models: [], partial: false }), setup: async () => {},
+  models: async () => ({ models: [], partial: false }), listIntegrations: async () => ({ imNotify: { available: false, targets: [] }, githubWorkspace: { available: false, repositories: [] } }), setup: async () => {},
   save: async value => { controls.saved++; await new Promise(resolve => setTimeout(resolve, 100)); return { ...task, config: value } },
   run: async () => { calls.push('run'); state.runs.unshift({ ...run, id: crypto.randomUUID(), reportId: undefined, status: 'queued', phase: 'queued' }); return state.runs[0] },
   cancel: async () => {}, settings: async value => { state.settings = value }, hook: async () => {}, remove: async () => {}, removeRun: async () => {}, removeReport: async () => {}, source: async () => ({ content: '42: exec(input)' }),

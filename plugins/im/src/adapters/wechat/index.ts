@@ -1,10 +1,12 @@
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '../../hub.js'
+import type {} from '../../notify.js'
 import type { Config as PlainConfig } from './config.js'
 import { join } from 'node:path'
 import { type Volatile, type Context } from '@deepseek-ai/cordis'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type {} from '@deepseek-ai/dsh-attachment'
+import type {} from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-api-workspace-files'
 import { createPresentedFileReader } from './files.js'
@@ -16,11 +18,11 @@ import type { WeChatSettingsPatch } from './config.js'
 import { createHostApi } from './host-api.js'
 import { channelWorkspaceTitle, accountLabel } from '../../core/workspace-title.js'
 import { WeChatRuntimeController } from './runtime.js'
-import { WeChatAccountStore } from './storage.js'
+import { WeChatAccountStore, type WeChatCredentialStore } from './storage.js'
 import { WeChatLoginService } from './login.js'
 import { resolveDefaultWorkspace } from './workspace.js'
 import { WeChatDelivery } from './delivery.js'
-import { installPushTools, WeChatPushService } from './push.js'
+import { createWeChatNotifySender, installPushTools, WeChatPushService } from './push.js'
 
 export const Config = ConfigSchema.volatile()
 export { DEFAULT_BASE_URL, DEFAULT_CDN_BASE_URL, DEFAULT_MEDIA_MAX_BYTES,
@@ -46,7 +48,8 @@ export function apply(ctx: Context, config: PlainConfig | Volatile<PlainConfig>)
   let writeSettings: ((section: WeChatSettingsPatch) => Promise<void>) | undefined
   // Attachment bytes remain provider-owned; unavailable readers produce a delivery notice.
   let attachments: Context['attachments'] | undefined
-  const ready = WeChatAccountStore.open(channelHome).then(async store => {
+  let activeCredentials: WeChatCredentialStore | undefined = ctx.get('credentials')
+  const ready = WeChatAccountStore.open(channelHome, activeCredentials).then(async store => {
     const delivery = await WeChatDelivery.open(channelHome, store, await bindings,
       () => runtime?.accountIds() ?? [], () => logger.error('wechat: notification outbox unavailable; delivery paused'))
     runtime = new WeChatRuntimeController({
@@ -100,12 +103,35 @@ export function apply(ctx: Context, config: PlainConfig | Volatile<PlainConfig>)
       sessionId => runtime?.ownsSession(sessionId) === true,
       request => runtime?.requestApproval(request) ?? Promise.resolve(undefined))
   })
+  ctx.inject(['credentials'], scope => {
+    activeCredentials = scope.credentials
+    const sync = () => {
+      void ready.then(async ({ store, runtime: activeRuntime }) => {
+        if (await store.refreshCredentials(scope.credentials)) activeRuntime.update(settings())
+      }).catch(() => undefined)
+    }
+    sync()
+    const unsubscribe = scope.on('credentials/reference-updated', ref => {
+      if (String(ref).startsWith('WECHAT_ILINK_TOKEN_')) sync()
+    })
+    scope.effect(() => () => {
+      unsubscribe()
+      if (activeCredentials === scope.credentials) {
+        activeCredentials = undefined
+        void ready.then(({ store }) => store.refreshCredentials(undefined)).catch(() => undefined)
+      }
+    }, 'wechat: credential store')
+  })
   ctx.inject(['imHub'], scope => {
     scope.effect(() => scope.imHub.register({ id: 'wechat',
       capabilities: ['text', 'image', 'file', 'video', 'approval', 'questions', 'notifications'],
       state: () => ({ ...(runtime?.state() ?? { status: 'starting', accounts: 0 }),
         enabled: settings().connectionEnabled !== false, ...(settings().connectionEnabled === false ? { status: 'disabled' as const } : {}) }),
     }), 'WeChat IM adapter')
+  })
+  ctx.inject(['imNotify', 'wechatPush'], scope => {
+    scope.effect(() => scope.imNotify.registerSender(createWeChatNotifySender(scope.wechatPush)),
+      'WeChat IM notify sender')
   })
   ctx.on('loader/volatile-update', () => { runtime?.update(settings()) })
   ctx.inject(['settings'], settingsCtx => {

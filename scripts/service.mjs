@@ -1,7 +1,7 @@
 /** Start, stop and inspect installer-owned DSH processes. */
 import { spawn } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access, mkdir, open } from 'node:fs/promises'
+import { access, mkdir, open, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { installationBusy, listOwnedProcesses, readInstallation, readNativeApp } from './installation.mjs'
 import { run } from './process.mjs'
@@ -89,12 +89,13 @@ export async function controlService({
   await mkdir(join(root, 'logs'), { recursive: true, mode: 0o700 })
   const logPath = join(root, 'logs/launcher.log')
   const logFile = await open(logPath, 'a', 0o600)
+  let readyInfo
   try {
     const offset = (await logFile.stat()).size
     const child = spawnProcess(launcher, ['web', '--host', '127.0.0.1', '--port', String(port), '--no-open'], {
       cwd: root, detached: true, stdio: ['ignore', logFile.fd, logFile.fd],
     })
-    try { await waitReady({ child, logPath, offset, port }) }
+    try { readyInfo = await waitReady({ child, logPath, offset, port }) }
     catch (error) {
       // This command owns this new child; never signal a process found by port alone.
       if (child.pid && child.exitCode == null && child.signalCode == null) {
@@ -107,6 +108,14 @@ export async function controlService({
     }
     if (typeof child.unref === 'function') child.unref()
   } finally { await logFile.close() }
+  if (readyInfo?.url) {
+    try {
+      const content = await readFile(logPath, 'utf8')
+      const redacted = content.replace(/([?&]token=)[A-Za-z0-9_-]+/g, '$1[redacted]')
+      if (redacted !== content) await writeFile(logPath, redacted, { mode: 0o600 })
+    } catch {}
+  }
   log('Started web: ' + launcher + ' web --host 127.0.0.1 --port ' + port)
+  if (readyInfo?.url) log('Open URL: ' + readyInfo.url)
   return undefined
 }

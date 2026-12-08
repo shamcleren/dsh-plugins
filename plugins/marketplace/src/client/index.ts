@@ -24,8 +24,12 @@ export const name = '@shamcleren/dsh-plugin-marketplace'
 export const inject = ['slots', 'locale', 'connection']
 
 const errorKeys: Record<string, LocaleKey> = {
-  'source-invalid': 'sourceInvalid', 'source-untrusted': 'sourceUntrusted',
-  'github-rate-limit': 'githubRateLimit', 'github-not-public': 'githubNotPublic', 'github-unavailable': 'githubUnavailable',
+  'source-invalid': 'sourceInvalid',
+  'source-untrusted': 'sourceUntrusted',
+  'oauth-unconfigured': 'oauthUnconfigured',
+  'github-rate-limit': 'githubRateLimit',
+  'github-not-public': 'githubNotPublic',
+  'github-unavailable': 'githubUnavailable',
 }
 
 function unwrap<T>(response: Promise<RpcResponse<unknown>>, t: (key: LocaleKey) => string): Promise<T> {

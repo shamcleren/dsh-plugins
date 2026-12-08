@@ -15,8 +15,8 @@ export default defineConfig({
   platform: 'browser',
   target: 'es2022',
   dts: false,
-  sourcemap: true,
-  clean: false,
+  sourcemap: false,
+  clean: true,
   deps: {
     neverBundle: external,
     alwaysBundle: (source: string) => external.includes(source) ? undefined : true,

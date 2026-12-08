@@ -31,8 +31,9 @@ test('validateArtifactDescriptor accepts path-only, url-only, and dual descripto
 test('resolveReleaseArtifact downloads verified GitHub Release tarball and reuses cache', async t => {
   const scratch = await mkdtemp(join(tmpdir(), 'dhp-release-artifact-'))
   t.after(() => rm(scratch, { recursive: true, force: true }))
-  const bytes = await readFile(join(repository, sampleEntry.artifact.path))
-  const remoteUrl = `https://github.com/shamcleren/dsh-plugins/releases/download/plugins-test/${sampleEntry.artifact.path.split('/').at(-1)}`
+  const bytes = await resolveReleaseArtifact(repository, sampleEntry)
+  const filename = (sampleEntry.artifact.path ?? sampleEntry.artifact.url).split('/').at(-1)
+  const remoteUrl = `https://github.com/shamcleren/dsh-plugins/releases/download/plugins-test/${filename}`
   const remoteEntry = {
     ...sampleEntry,
     artifact: { url: remoteUrl, sha256: sampleEntry.artifact.sha256, size: sampleEntry.artifact.size },
@@ -90,8 +91,11 @@ test('publishGithubRelease plans verified upload and transitions catalog to URL-
   const scratch = await mkdtemp(join(tmpdir(), 'dhp-publish-release-'))
   t.after(() => rm(scratch, { recursive: true, force: true }))
   await mkdir(join(scratch, 'artifacts'), { recursive: true })
-  await cp(join(repository, sampleEntry.artifact.path), join(scratch, sampleEntry.artifact.path))
-  await writeFile(join(scratch, 'marketplace.json'), JSON.stringify({ schemaVersion: 1, plugins: [sampleEntry] }, null, 2) + '\n')
+  const bytes = await resolveReleaseArtifact(repository, sampleEntry)
+  const localPath = sampleEntry.artifact.path ?? ('artifacts/' + sampleEntry.artifact.url.split('/').at(-1))
+  const localEntry = { ...sampleEntry, artifact: { path: localPath, sha256: sampleEntry.artifact.sha256, size: sampleEntry.artifact.size } }
+  await writeFile(join(scratch, localPath), bytes)
+  await writeFile(join(scratch, 'marketplace.json'), JSON.stringify({ schemaVersion: 1, plugins: [localEntry] }, null, 2) + '\n')
 
   assert.throws(() => parsePublishArgs([]), /--tag/)
   assert.throws(() => parsePublishArgs(['--tag', 'v1', '--remove-local']), /--update-catalog/)
@@ -117,5 +121,5 @@ test('publishGithubRelease plans verified upload and transitions catalog to URL-
   const updated = JSON.parse(await readFile(join(scratch, 'marketplace.json'), 'utf8'))
   assert.equal(updated.plugins[0].artifact.path, undefined)
   assert.equal(updated.plugins[0].artifact.url, dry.assets[0].url)
-  await assert.rejects(readFile(join(scratch, sampleEntry.artifact.path)), { code: 'ENOENT' })
+  await assert.rejects(readFile(join(scratch, localPath)), { code: 'ENOENT' })
 })

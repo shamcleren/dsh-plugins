@@ -28,4 +28,10 @@ export const agentStyles = `
 .saas-stream-error{padding:6px 10px;background:#fff3dd;color:#71551b;pointer-events:none}
 .saas-stream-input{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;resize:none;padding:0;border:0}
 .saas-browser-dialog .saas-stream{border:0;border-radius:0}
+.saas-site-switcher{margin:10px 0 0}.saas-site-select{width:100%;max-width:100%;padding:6px 10px;border:1px solid #8b9bb249;border-radius:8px;background:transparent;color:inherit;font:inherit}
+.saas-site-manager{margin-top:12px}.saas-site-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.saas-site-header>div:first-child{min-width:0;flex:1}
+.saas-site-form{border:1px solid #6f97cc45;border-radius:12px;padding:16px;margin:12px 0;display:flex;flex-direction:column;gap:10px}.saas-site-form h4{margin:0 0 4px;font-size:14px}
+.saas-site-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted-foreground,#5d6980)}.saas-site-form input:not([type=checkbox]),.saas-site-form textarea{width:100%;max-width:100%;padding:7px 9px;border:1px solid #8b9bb249;border-radius:8px;background:transparent;color:var(--foreground,#243047);font:13px/1.4 system-ui,sans-serif}
+.saas-site-form details{border-top:1px solid #8796ad24;padding-top:8px}.saas-site-form summary{cursor:pointer;font-size:12px;margin-bottom:8px;color:var(--foreground,#243047)}
+.saas-site-checkbox{flex-direction:row!important;align-items:center;gap:8px!important;color:var(--foreground,#243047)!important}
 `

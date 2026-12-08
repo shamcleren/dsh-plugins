@@ -25,7 +25,8 @@ import { GongfengOAuthController, type GongfengOAuthConfig } from './oauth.ts'
 import { OAuthCallbackListener, OAUTH_REDIRECT_URI } from './oauth-callback.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { githubFile, githubReleaseAsset, githubRepository } from './github.ts'
-import { GITHUB_ORIGIN, GONGFENG_ORIGIN, gongfengOrigin, parseRepositoryUrl } from './source.ts'
+import { MarketplaceError } from './errors.ts'
+import { GITHUB_ORIGIN, gitlabOrigin, parseRepositoryUrl } from './source.ts'
 import { parseRepositoryFilePointer } from './repository-file.ts'
 import type {
   InstalledMarketplacePlugin,
@@ -49,17 +50,21 @@ const DEFAULT_BASE_URL = 'https://github.com/'
 const DEFAULT_REPOSITORY = 'shamcleren/dsh-plugins'
 const DEFAULT_REF = 'main'
 const DEFAULT_CATALOG_PATH = 'marketplace.json'
-const DEFAULT_OAUTH_CLIENT_ID = '78a69ee90433425fbd1cad0fe687c2e6'
 const DEFAULT_OAUTH_ACCESS_TOKEN_REF = 'GONGFENG_OAUTH_ACCESS_TOKEN'
 const DEFAULT_OAUTH_REFRESH_TOKEN_REF = 'GONGFENG_OAUTH_REFRESH_TOKEN'
 const DEFAULT_MAX_ARTIFACT_BYTES = 50 * 1024 * 1024
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024
+const OAUTH_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/
+const CALLBACK_TARGET = new URL(OAUTH_REDIRECT_URI)
+const LOOPBACK_V4 = new Set(['127.0.0.1', '::ffff:127.0.0.1'])
 
 /** Marketplace source and installer policy. */
 export interface Config {
-  /** Gongfeng API base URL. */
+  /** Repository host base URL (defaults to public GitHub). */
   baseUrl?: string
-  /** Explicit Gongfeng OAuth origin; legacy source origins are retained on migration. */
+  /** Optional explicit self-hosted GitLab / enterprise Git OAuth origin. */
+  gitlabBaseUrl?: string
+  /** Legacy alias for gitlabBaseUrl retained for backwards-compatible configuration reading. */
   gongfengBaseUrl?: string
   /** Single trusted namespace/repository source. */
   repository?: string
@@ -67,7 +72,7 @@ export interface Config {
   ref?: string
   /** Catalog path inside the repository. */
   catalogPath?: string
-  /** Public Gongfeng OAuth application id used for PKCE. */
+  /** Public OAuth application id used for PKCE on a configured self-hosted GitLab origin. */
   oauthClientId?: string
   /** Credential reference containing the OAuth access token. */
   oauthAccessTokenRef?: string
@@ -83,11 +88,11 @@ export interface Config {
 
 interface ResolvedConfig {
   baseUrl: string
-  gongfengBaseUrl: string
+  gitlabBaseUrl?: string
   repository: string
   ref: string
   catalogPath: string
-  oauthClientId: string
+  oauthClientId?: string
   oauthAccessTokenRef: string
   oauthRefreshTokenRef: string
   oauthExpiresAt?: number
@@ -108,19 +113,30 @@ function packageVersion(): string {
   return manifest.version
 }
 
+function nonEmpty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed === '' ? undefined : trimmed
+}
+
 function resolveConfig(config: Config): ResolvedConfig {
   const maxArtifactBytes = config.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES
   if (!Number.isSafeInteger(maxArtifactBytes) || maxArtifactBytes <= 0) {
     throw new TypeError('marketplace: maxArtifactBytes must be a positive safe integer')
   }
-  const baseUrl = config.baseUrl ?? DEFAULT_BASE_URL
+  const baseUrl = nonEmpty(config.baseUrl) ?? DEFAULT_BASE_URL
+  const isGithubBase = new URL(baseUrl).origin === new URL(GITHUB_ORIGIN).origin
+  const configuredGitlabOrigin = nonEmpty(config.gitlabBaseUrl)
+    ?? nonEmpty(config.gongfengBaseUrl)
+    ?? (isGithubBase ? undefined : baseUrl)
+  const gitlabBaseUrl = configuredGitlabOrigin === undefined ? undefined : gitlabOrigin(configuredGitlabOrigin)
+  const oauthClientId = nonEmpty(config.oauthClientId)
   return {
     baseUrl,
-    gongfengBaseUrl: gongfengOrigin(config.gongfengBaseUrl ?? (new URL(baseUrl).origin === new URL(GITHUB_ORIGIN).origin ? GONGFENG_ORIGIN : baseUrl)),
+    ...(gitlabBaseUrl === undefined ? {} : { gitlabBaseUrl }),
     repository: config.repository ?? DEFAULT_REPOSITORY,
     ref: config.ref ?? DEFAULT_REF,
     catalogPath: config.catalogPath ?? DEFAULT_CATALOG_PATH,
-    oauthClientId: config.oauthClientId ?? DEFAULT_OAUTH_CLIENT_ID,
+    ...(oauthClientId === undefined ? {} : { oauthClientId }),
     oauthAccessTokenRef: config.oauthAccessTokenRef ?? DEFAULT_OAUTH_ACCESS_TOKEN_REF,
     oauthRefreshTokenRef: config.oauthRefreshTokenRef ?? DEFAULT_OAUTH_REFRESH_TOKEN_REF,
     ...(config.oauthExpiresAt === undefined ? {} : { oauthExpiresAt: config.oauthExpiresAt }),
@@ -128,7 +144,7 @@ function resolveConfig(config: Config): ResolvedConfig {
   }
 }
 
-function validateSource(baseUrl: string, repository: string, ref: string, trustedOrigin: string): void {
+function validateSource(baseUrl: string, repository: string, ref: string, trustedOrigin: string | undefined): void {
   parseRepositoryUrl(new URL(repository, baseUrl).href, trustedOrigin)
   if (ref.trim() === '' || /[\u0000-\u001f]/u.test(ref)) throw new Error('marketplace ref is invalid')
 }
@@ -142,16 +158,17 @@ async function optionalFile(path: string): Promise<Buffer | undefined> {
   }
 }
 
-/** Remote Marketplace service backed by Gongfeng and the canonical profile CLI. */
+/** Remote Marketplace service backed by public GitHub or a configured self-hosted GitLab origin. */
 export class MarketplaceService extends Service {
   static inject = ['credentials', 'webServer', 'profileContext', 'pluginManager']
   static Config = z.object({
     baseUrl: z.string().default(DEFAULT_BASE_URL),
+    gitlabBaseUrl: z.string(),
     gongfengBaseUrl: z.string(),
     repository: z.string().default(DEFAULT_REPOSITORY),
     ref: z.string().default(DEFAULT_REF),
     catalogPath: z.string().default(DEFAULT_CATALOG_PATH),
-    oauthClientId: z.string().default(DEFAULT_OAUTH_CLIENT_ID),
+    oauthClientId: z.string(),
     oauthAccessTokenRef: z.string().default(DEFAULT_OAUTH_ACCESS_TOKEN_REF),
     oauthRefreshTokenRef: z.string().default(DEFAULT_OAUTH_REFRESH_TOKEN_REF),
     oauthExpiresAt: z.number().step(1).min(0),
@@ -183,9 +200,16 @@ export class MarketplaceService extends Service {
     })
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
-      path: '/oauth/gongfeng/callback',
-      handler: async (req, res) => { await this.handleOAuthCallback(req, res) },
-    }), 'marketplace: Gongfeng OAuth callback')
+      path: CALLBACK_TARGET.pathname,
+      handler: async (req, res) => {
+        if (req.headers.host !== CALLBACK_TARGET.host || !LOOPBACK_V4.has(req.socket?.remoteAddress ?? '')) {
+          res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
+          res.end('forbidden')
+          return
+        }
+        await this.handleOAuthCallback(req, res)
+      },
+    }), 'marketplace: OAuth callback')
   }
 
   private async handleOAuthCallback(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
@@ -197,11 +221,11 @@ export class MarketplaceService extends Service {
     try {
       await this.oauth.callback(new URL(req.url ?? '/', OAUTH_REDIRECT_URI))
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' })
-      res.end('<!doctype html><meta charset="utf-8"><title>DeepSeek Harness</title><p>授权已完成，可以关闭此页面并返回 DeepSeek Harness。</p>')
+      res.end('<!doctype html><meta charset="utf-8"><title>DeepSeek Harness</title><p>Authorization complete. You can close this page and return to DeepSeek Harness.</p><p>授权已完成，可以关闭此页面并返回 DeepSeek Harness。</p>')
       return true
     } catch {
       res.writeHead(400, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' })
-      res.end('<!doctype html><meta charset="utf-8"><title>DeepSeek Harness</title><p>授权失败。请关闭此页面并在 DeepSeek Harness 中重试。</p>')
+      res.end('<!doctype html><meta charset="utf-8"><title>DeepSeek Harness</title><p>Authorization failed. Close this page and try again in DeepSeek Harness.</p><p>授权失败。请关闭此页面并在 DeepSeek Harness 中重试。</p>')
       return false
     }
   }
@@ -213,33 +237,43 @@ export class MarketplaceService extends Service {
   async state(): Promise<MarketplaceState> {
     const config = this.current()
     const oauthCredential = await this.ctx.credentials.describe(credentialRef(config.oauthAccessTokenRef))
+    const repositoryUrl = new URL(config.repository, config.baseUrl).href
     return {
       baseUrl: config.baseUrl,
-      gongfengBaseUrl: config.gongfengBaseUrl,
+      ...(config.gitlabBaseUrl === undefined ? {} : {
+        gitlabBaseUrl: config.gitlabBaseUrl,
+        gongfengBaseUrl: config.gitlabBaseUrl,
+      }),
       repository: config.repository,
       ref: config.ref,
-      repositoryUrl: new URL(config.repository, config.baseUrl).href,
-      host: parseRepositoryUrl(new URL(config.repository, config.baseUrl).href, config.gongfengBaseUrl).host,
+      repositoryUrl,
+      host: parseRepositoryUrl(repositoryUrl, config.gitlabBaseUrl).host,
       oauthConfigured: oauthCredential.configured,
+      oauthClientConfigured: config.oauthClientId !== undefined && OAUTH_CLIENT_ID_PATTERN.test(config.oauthClientId),
       nativeRestartAvailable: process.env.DSH_NATIVE_APP === '1',
       installed: await this.installed(),
     }
   }
 
   /**
-   * Start a Gongfeng OAuth authorization using PKCE and the loopback callback.
+   * Start a self-hosted GitLab OAuth authorization using PKCE and the 127.0.0.1 loopback callback.
    * @param request Repository address selected by the user.
    * @returns Authorization URL and polling identity.
    */
   async beginOAuth(request: MarketplaceOAuthRequest): Promise<MarketplaceOAuthStart> {
-    const source = parseRepositoryUrl(request.repositoryUrl, this.current().gongfengBaseUrl)
+    const current = this.current()
+    const source = parseRepositoryUrl(request.repositoryUrl, current.gitlabBaseUrl)
     if (source.host !== 'gongfeng') throw new Error('A public GitHub repository connects without OAuth')
-    if (this.ctx.webServer.port !== Number(new URL(OAUTH_REDIRECT_URI).port)) await this.callbackListener.start()
-    return this.oauth.begin(this.oauthConfig({ ...this.current(), baseUrl: source.baseUrl }))
+    const oauth = this.oauthConfig({ ...current, baseUrl: source.baseUrl })
+    const webServerOwnsLoopbackCallback =
+      this.ctx.webServer.port === Number(CALLBACK_TARGET.port)
+      && (this.ctx.webServer.host === '127.0.0.1' || this.ctx.webServer.host === '0.0.0.0')
+    if (!webServerOwnsLoopbackCallback) await this.callbackListener.start()
+    return this.oauth.begin(oauth)
   }
 
   /**
-   * Poll one Gongfeng OAuth authorization.
+   * Poll one self-hosted GitLab OAuth authorization.
    * @param flowId Identity returned from {@link beginOAuth}.
    * @returns Current flow status without authorization secrets.
    */
@@ -250,15 +284,20 @@ export class MarketplaceService extends Service {
   /** Save one authorized repository, resolving its default branch without listing unrelated projects. */
   async configure(request: MarketplaceConfigureRequest): Promise<MarketplaceState> {
     const current = this.current()
-    const source = parseRepositoryUrl(request.repositoryUrl, current.gongfengBaseUrl)
+    const source = parseRepositoryUrl(request.repositoryUrl, current.gitlabBaseUrl)
     const scope = this.settings
     if (scope === undefined) throw new Error('marketplace settings are unavailable')
     if (source.host === 'github') {
       const project = await githubRepository(source.repository, current.catalogPath)
-      await scope.update(name, { baseUrl: source.baseUrl, gongfengBaseUrl: current.gongfengBaseUrl, repository: source.repository, ref: project.defaultBranch })
+      await scope.update(name, {
+        baseUrl: source.baseUrl,
+        ...(current.gitlabBaseUrl === undefined ? {} : { gitlabBaseUrl: current.gitlabBaseUrl }),
+        repository: source.repository,
+        ref: project.defaultBranch,
+      })
       return await this.state()
     }
-    const project = await this.oauth.repository(this.oauthConfig({ ...this.current(), baseUrl: source.baseUrl }), source.repository)
+    const project = await this.oauth.repository(this.oauthConfig({ ...current, baseUrl: source.baseUrl }), source.repository)
     if (!project.defaultBranch) throw new Error('The repository has no default branch')
     await scope.update(name, { baseUrl: source.baseUrl, repository: source.repository, ref: project.defaultBranch })
     return await this.state()
@@ -270,7 +309,7 @@ export class MarketplaceService extends Service {
    */
   async catalog(): Promise<MarketplaceCatalogView> {
     const config = this.current()
-    validateSource(config.baseUrl, config.repository, config.ref, config.gongfengBaseUrl)
+    validateSource(config.baseUrl, config.repository, config.ref, config.gitlabBaseUrl)
     const cacheRequest = await this.catalogCacheRequest(config)
     return await readMarketplaceCatalogCache(cacheRequest)
       ?? await this.fetchCatalog(config, cacheRequest)
@@ -282,7 +321,7 @@ export class MarketplaceService extends Service {
    */
   async refreshCatalog(): Promise<MarketplaceCatalogView> {
     const config = this.current()
-    validateSource(config.baseUrl, config.repository, config.ref, config.gongfengBaseUrl)
+    validateSource(config.baseUrl, config.repository, config.ref, config.gitlabBaseUrl)
     return await this.fetchCatalog(config, await this.catalogCacheRequest(config))
   }
 
@@ -332,14 +371,15 @@ export class MarketplaceService extends Service {
   }
 
   private async repositoryFile(config: ResolvedConfig, path: string, maxBytes: number): Promise<Buffer> {
-    const source = parseRepositoryUrl(new URL(config.repository, config.baseUrl).href, config.gongfengBaseUrl)
+    const source = parseRepositoryUrl(new URL(config.repository, config.baseUrl).href, config.gitlabBaseUrl)
     if (source.host === 'github') return githubFile(source.repository, path, config.ref, maxBytes)
+    const oauth = this.oauthConfig(config)
     const pointer = parseRepositoryFilePointer(await this.oauth.repositoryFile({
-      config: this.oauthConfig(config), repository: config.repository, path, ref: config.ref,
+      config: oauth, repository: config.repository, path, ref: config.ref,
       maxBytes: Math.ceil(maxBytes * 1.5) + 1024 * 1024,
     }), maxBytes)
     const bytes = await this.oauth.repositoryRawFile({
-      config: this.oauthConfig(config), repository: config.repository, commitId: pointer.commitId, path, maxBytes,
+      config: oauth, repository: config.repository, commitId: pointer.commitId, path, maxBytes,
     })
     if (pointer.size !== undefined && pointer.size !== bytes.length) {
       throw new Error('marketplace raw blob size does not match repository metadata')
@@ -371,9 +411,15 @@ export class MarketplaceService extends Service {
   }
 
   private oauthConfig(config: ResolvedConfig): GongfengOAuthConfig {
+    if (config.gitlabBaseUrl === undefined) {
+      throw new MarketplaceError('source-untrusted', 'Configure gitlabBaseUrl before connecting to a self-hosted GitLab origin')
+    }
+    if (config.oauthClientId === undefined || !OAUTH_CLIENT_ID_PATTERN.test(config.oauthClientId)) {
+      throw new MarketplaceError('oauth-unconfigured', 'Configure oauthClientId for the self-hosted GitLab origin before connecting')
+    }
     return {
       baseUrl: config.baseUrl,
-      trustedOrigin: config.gongfengBaseUrl,
+      trustedOrigin: config.gitlabBaseUrl,
       clientId: config.oauthClientId,
       redirectUri: OAUTH_REDIRECT_URI,
       accessTokenRef: config.oauthAccessTokenRef,
@@ -387,7 +433,7 @@ export class MarketplaceService extends Service {
     const destination = join(cache, `${plugin.artifact.sha256}.tgz`)
     const existing = await optionalFile(destination)
     if (existing !== undefined && this.matchesArtifact(existing, plugin)) return destination
-    const source = parseRepositoryUrl(new URL(config.repository, config.baseUrl).href, config.gongfengBaseUrl)
+    const source = parseRepositoryUrl(new URL(config.repository, config.baseUrl).href, config.gitlabBaseUrl)
     const bytes = source.host === 'github' && plugin.artifact.url !== undefined
       ? await githubReleaseAsset(source.repository, plugin.artifact.url, config.maxArtifactBytes)
       : plugin.artifact.path !== undefined

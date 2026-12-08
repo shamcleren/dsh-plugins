@@ -4,7 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createElement, useSyncExternalStore } from 'react'
 import { Workbench, type WorkbenchDraft } from './Workbench.js'
 import { en, zh, type LocaleKey } from './locales.js'
-import { SECURITY_CHANNEL, ReportActionsSchema, ModelCatalogSchema, SuppressionSchema, UiStateSchema, type UiRemote } from '../ui-contract.js'
+import { SECURITY_CHANNEL, IntegrationsSchema, ReportActionsSchema, ModelCatalogSchema, SuppressionSchema, UiStateSchema, type UiRemote } from '../ui-contract.js'
 import { z } from 'zod'
 interface ClientContext {
   uiWorkspace?: Pick<UiWorkspace, 'openSession'>
@@ -39,6 +39,7 @@ export function apply(ctx: ClientContext): void {
     rescan: id => call('rescan', { id }),
     continueRepair: id => call('continueRepair', { id }),
     models: async () => ModelCatalogSchema.parse(await call('models')),
+    listIntegrations: async () => IntegrationsSchema.parse(await call('listIntegrations')),
     setup: () => call('setup'),
     state: async () => UiStateSchema.parse(await call('state')),
     save: (config, id, revision) => call('save', { config, ...(id ? { id, revision } : {}) }),

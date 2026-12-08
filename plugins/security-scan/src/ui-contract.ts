@@ -11,6 +11,33 @@ export function dynamicTarget(value: string): URL {
 }
 const validTarget = (value: string): boolean => { try { dynamicTarget(value); return true } catch { return false } }
 export const RepairModeSchema = z.enum(['pr', 'local'])
+export const NotifyImSeveritySchema = z.enum(['all', 'medium', 'high', 'critical'])
+export type NotifyImSeverity = z.infer<typeof NotifyImSeveritySchema>
+export const NotifyImSchema = z.object({
+  enabled: z.boolean().default(false),
+  targetId: z.string().trim().max(512).optional(),
+  minSeverity: NotifyImSeveritySchema.optional(),
+}).strict()
+export type NotifyImConfig = z.infer<typeof NotifyImSchema>
+export const IMTargetSchema = z.object({
+  id: z.string().min(1).max(512),
+  platform: z.string().min(1).max(100),
+  label: z.string().min(1).max(300),
+  accountId: z.string().max(200),
+})
+export type IMTarget = z.infer<typeof IMTargetSchema>
+export const ManagedRepositorySchema = z.object({
+  fullName: z.string().min(1).max(300),
+  localPath: z.string().min(1).max(2000),
+  workspaceId: z.string().max(200).optional(),
+  branch: z.string().max(200).optional(),
+})
+export type ManagedRepository = z.infer<typeof ManagedRepositorySchema>
+export const IntegrationsSchema = z.object({
+  imNotify: z.object({ available: z.boolean(), targets: z.array(IMTargetSchema) }).strict(),
+  githubWorkspace: z.object({ available: z.boolean(), repositories: z.array(ManagedRepositorySchema) }).strict(),
+}).strict()
+export type IntegrationsState = z.infer<typeof IntegrationsSchema>
 export const RepairWorkspaceSchema = z.object({ repository: shortText, repositoryUrl: shortText, base: shortText, commit: z.string().regex(/^[a-f0-9]{40,64}$/), branch: shortText, directory: shortText, target: shortText, sourceIdentity: shortText, prUrl: z.string().url().optional() }).strict()
 export type RepairWorkspace = z.infer<typeof RepairWorkspaceSchema>
 /** 0.17 and earlier pinned one chosen report; that choice now means the task's previous report. */
@@ -28,6 +55,7 @@ export const TaskConfigSchema = z.preprocess(legacyBaseline, z.object({
   syncSession: z.boolean().default(true), repairMode: RepairModeSchema.default('pr'),
   dynamicUrl: shortText.default(''), dynamicAuthorized: z.boolean().default(false),
   view: z.enum(['all', 'new']).default('all'), autoScan: z.boolean().default(false),
+  notifyIm: NotifyImSchema.optional(),
   agent: AgentPolicySchema.default(() => AgentPolicySchema.parse({})),
 }).strict().superRefine((value, ctx) => {
   const invalid = (field: string) => ctx.addIssue({ code: 'custom', message: 'Invalid task combination', path: [field] })
@@ -122,6 +150,7 @@ export type UiRemote = {
   continueRepair(id: string): Promise<{ sessionId: string; count: number }>
   rescan(id: string): Promise<Run>
   models(): Promise<ModelCatalog>
+  listIntegrations(): Promise<IntegrationsState>
   state(): Promise<UiState>
   setup(): Promise<void>
   save(config: TaskConfig, id?: string, revision?: number): Promise<Task>

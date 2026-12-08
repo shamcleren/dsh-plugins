@@ -11,7 +11,7 @@ import { parseMarketplaceCatalog } from './catalog.ts'
 export interface MarketplaceCatalogCacheRequest {
   /** Absolute Harness home containing `plugin-cache`. */
   readonly home: string
-  /** Trusted Gongfeng API origin. */
+  /** Trusted repository host origin. */
   readonly baseUrl: string
   /** Trusted namespace/repository identity. */
   readonly repository: string

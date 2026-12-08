@@ -9,7 +9,7 @@ import { Question } from '../src/agent-contract.ts'
 
 const transport = vi.hoisted(() => ({ handler: undefined }))
 vi.mock('../src/web.ts', () => ({ registerRpc: (_ctx, _channel, handler) => { transport.handler = handler } }))
-let directory, tools, listeners, disposers, prompt, ctx, signal
+let directory, tools, listeners, disposers, prompt, ctx, signal, previousDshHome
 const sessionId = 'review-fixture'
 const exec = () => ({ agent: { session: { id: sessionId } }, signal, concludeTurn: vi.fn() })
 const call = (method, payload = {}) => transport.handler(method, { sessionId, ...payload }, signal)
@@ -21,13 +21,14 @@ const row = (name, id = 'r0') => ({ name, id, version: '1', type: 'chat', descri
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'saas-state-')); tools = new Map(); listeners = new Map(); disposers = []; prompt = vi.fn(async () => {}); signal = new AbortController().signal
+  previousDshHome = process.env.DSH_HOME; process.env.DSH_HOME = join(directory, 'dsh-home')
   const service = { sessionState: () => undefined }
   ctx = { get: () => service, on: (event, fn) => listeners.set(event, fn), agents: { get: () => undefined }, sessionController: { prompt }, effect: fn => disposers.push(fn()), tools: { register: tool => tools.set(tool.name, tool) }, webServer: { register: () => () => {} }, systemPrompt: { section: () => {} } }
   const siteFile = join(directory, 'site.json')
   await writeFile(siteFile, JSON.stringify({ name: 'Fixture', url: 'https://portal.example.test/agents', allowedOrigins: ['https://portal.example.test'], emptyText: 'Empty', selectors: Object.fromEntries(['search', 'results', 'card', 'name', 'type', 'version', 'tags', 'description'].map(key => [key, '.' + key])) }))
   await apply(ctx, { siteFile })
 })
-afterEach(async () => { vi.restoreAllMocks(); for (const dispose of disposers.reverse()) if (typeof dispose === 'function') await dispose(); await rm(directory, { recursive: true, force: true }) })
+afterEach(async () => { vi.restoreAllMocks(); for (const dispose of disposers.reverse()) if (typeof dispose === 'function') await dispose(); if (previousDshHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previousDshHome; await rm(directory, { recursive: true, force: true }) })
 
 it('allows only one simultaneous form submission and releases queued state when a prose-only turn ends', async () => {
   await ask(); const question = (await state()).question

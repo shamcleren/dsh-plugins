@@ -18,6 +18,57 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+export interface RemoveControlProps {
+  readonly packageName: string
+  readonly pendingConfirmation: boolean
+  readonly busy: boolean
+  readonly removing: boolean
+  readonly t: (key: LocaleKey) => string
+  readonly onRequestConfirm: (packageName: string) => void
+  readonly onConfirm: (packageName: string) => void
+  readonly onCancel: () => void
+}
+
+/** Inline two-step uninstall control that works across Web, Electron, and macOS WKWebView without modal dialogs. */
+export function RemoveControl({
+  packageName,
+  pendingConfirmation,
+  busy,
+  removing,
+  t,
+  onRequestConfirm,
+  onConfirm,
+  onCancel,
+}: RemoveControlProps): ReactNode {
+  if (pendingConfirmation) {
+    return <>
+      <button
+        className={css.dangerConfirm}
+        type="button"
+        disabled={busy}
+        onClick={() => { onConfirm(packageName) }}
+      >
+        {removing ? t('removing') : t('confirmRemove')}
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onCancel}
+      >
+        {t('cancel')}
+      </button>
+    </>
+  }
+  return <button
+    className={css.danger}
+    type="button"
+    disabled={busy}
+    onClick={() => { onRequestConfirm(packageName) }}
+  >
+    {removing ? t('removing') : t('remove')}
+  </button>
+}
+
 /** Trusted catalog and installed-plugin management UI. */
 export function MarketplacePanel({ remote, t }: Props): ReactNode {
   const [view, setView] = useState<View>('catalog')
@@ -30,6 +81,7 @@ export function MarketplacePanel({ remote, t }: Props): ReactNode {
   const [authorizationUrl, setAuthorizationUrl] = useState<string>()
   const connecting = useRef<AbortController>()
   const [busy, setBusy] = useState<string>()
+  const [confirmRemove, setConfirmRemove] = useState<string>()
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const [restartPending, setRestartPending] = useState(false)
@@ -50,7 +102,8 @@ export function MarketplacePanel({ remote, t }: Props): ReactNode {
   useEffect(() => () => { connecting.current?.abort() }, [])
 
   const ready = state?.host === 'github' || state?.oauthConfigured === true
-  const enteredHost = repositoryHost(repositoryUrl, state?.gongfengBaseUrl)
+  const trustedGitlabOrigin = state?.gitlabBaseUrl ?? state?.gongfengBaseUrl
+  const enteredHost = repositoryHost(repositoryUrl, trustedGitlabOrigin)
   const rows = useMemo(() => pluginRows(catalog?.plugins ?? [], state?.installed ?? []), [catalog, state])
   const updates = useMemo(() => rows.filter(row => row.updateAvailable), [rows])
   const visible = useMemo(() => visibleRows(rows, query, filter), [filter, query, rows])
@@ -125,6 +178,16 @@ export function MarketplacePanel({ remote, t }: Props): ReactNode {
     if (requestNativeRestart()) setNotice(t('restartSent'))
   }
 
+  const switchView = (next: View): void => {
+    setConfirmRemove(undefined)
+    setView(next)
+  }
+
+  const confirmUninstall = (packageName: string): void => {
+    setConfirmRemove(undefined)
+    void mutate(packageName, () => remote.deletePackage(packageName))
+  }
+
   return <section className={css.root} aria-busy={busy !== undefined}>
     <header className={css.sourceCard}>
       <div>
@@ -155,8 +218,8 @@ export function MarketplacePanel({ remote, t }: Props): ReactNode {
     </div>
 
     <div className={css.tabs} role="tablist">
-      <button type="button" role="tab" aria-selected={view === 'catalog'} data-active={view === 'catalog' || undefined} onClick={() => { setView('catalog') }}>{t('available')}</button>
-      <button type="button" role="tab" aria-selected={view === 'installed'} data-active={view === 'installed' || undefined} onClick={() => { setView('installed') }}>{t('installed')}</button>
+      <button type="button" role="tab" aria-selected={view === 'catalog'} data-active={view === 'catalog' || undefined} onClick={() => { switchView('catalog') }}>{t('available')}</button>
+      <button type="button" role="tab" aria-selected={view === 'installed'} data-active={view === 'installed' || undefined} onClick={() => { switchView('installed') }}>{t('installed')}</button>
     </div>
 
     {error === undefined ? null : <div className={css.error} role="alert"><span><strong>{t('error')}:</strong> {error}</span><button type="button" onClick={() => { void load(false).catch((failure: unknown) => { setError(errorMessage(failure)) }) }}>{t('retry')}</button></div>}
@@ -185,15 +248,34 @@ export function MarketplacePanel({ remote, t }: Props): ReactNode {
     </> : installedRows.length === 0 && unknownInstalled.length === 0 ? <p className={css.empty}>{t('emptyInstalled')}</p> : <ul className={css.list}>
       {installedRows.map(row => <li key={row.plugin.packageName}>
         <div><strong>{row.plugin.name}</strong><code>{row.plugin.packageName} · {row.installed?.version ?? row.installed?.specifier}</code></div>
-        <div className={css.actions}>{row.updateAvailable ? <button type="button" disabled={busy !== undefined} onClick={showUpdateInstructions}>{t('updateInstructions')}</button> : null}<button className={css.danger} type="button" disabled={busy !== undefined} onClick={() => {
-          if (window.confirm(t('confirmRemove'))) void mutate(row.plugin.packageName, () => remote.deletePackage(row.plugin.packageName))
-        }}>{busy === row.plugin.packageName ? t('removing') : t('remove')}</button></div>
+        <div className={css.actions}>
+          {row.updateAvailable ? <button type="button" disabled={busy !== undefined} onClick={showUpdateInstructions}>{t('updateInstructions')}</button> : null}
+          <RemoveControl
+            packageName={row.plugin.packageName}
+            pendingConfirmation={confirmRemove === row.plugin.packageName}
+            busy={busy !== undefined}
+            removing={busy === row.plugin.packageName}
+            t={t}
+            onRequestConfirm={setConfirmRemove}
+            onConfirm={confirmUninstall}
+            onCancel={() => { setConfirmRemove(undefined) }}
+          />
+        </div>
       </li>)}
       {unknownInstalled.map(entry => <li key={entry.packageName}>
         <div><strong>{entry.packageName}</strong><code>{entry.version ?? entry.specifier}</code></div>
-        <div className={css.actions}><button className={css.danger} type="button" disabled={busy !== undefined} onClick={() => {
-          if (window.confirm(t('confirmRemove'))) void mutate(entry.packageName, () => remote.deletePackage(entry.packageName))
-        }}>{busy === entry.packageName ? t('removing') : t('remove')}</button></div>
+        <div className={css.actions}>
+          <RemoveControl
+            packageName={entry.packageName}
+            pendingConfirmation={confirmRemove === entry.packageName}
+            busy={busy !== undefined}
+            removing={busy === entry.packageName}
+            t={t}
+            onRequestConfirm={setConfirmRemove}
+            onConfirm={confirmUninstall}
+            onCancel={() => { setConfirmRemove(undefined) }}
+          />
+        </div>
       </li>)}
     </ul>}
   </section>

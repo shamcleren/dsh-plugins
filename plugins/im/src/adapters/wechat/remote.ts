@@ -53,19 +53,19 @@ const loginViewSchema = z.discriminatedUnion('status', [
 
 const loginViewCodec = {
   mode: 'strict' as const,
-  typeSymbol: '@shamcleren/dsh-wechat#WeChatLoginView',
+  typeSymbol: '@shamcleren/dsh-im#WeChatLoginView',
   create: () => loginViewSchema,
 }
 
 const verificationCodeCodec = {
   mode: 'strict' as const,
-  typeSymbol: '@shamcleren/dsh-wechat#VerificationCode',
+  typeSymbol: '@shamcleren/dsh-im#VerificationCode',
   create: () => z.string(),
 }
 
 /** Client contribution for the WeChat login Remote namespace. */
 export const WECHAT_LOGIN_REMOTE: TypertRemoteContribution = {
-  package: '@shamcleren/dsh-wechat',
+  package: '@shamcleren/dsh-im',
   descriptors: [
     descriptor('state'),
     descriptor('begin'),
@@ -79,7 +79,7 @@ function descriptor(
   parameters: TypertRemoteContribution['descriptors'][number]['parameters'] = [],
 ): TypertRemoteContribution['descriptors'][number] {
   return {
-    id: `@shamcleren/dsh-wechat#wechatLogin/${method}`,
+    id: `@shamcleren/dsh-im#wechatLogin/${method}`,
     service: 'wechatLogin',
     namespace: 'wechatLogin',
     method,

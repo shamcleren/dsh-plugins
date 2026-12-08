@@ -1,6 +1,6 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, ApplicationQuitTarget {
+final class AppDelegate: NSObject, NSApplicationDelegate, ApplicationQuitTarget, ApplicationViewTarget {
   private let server: HostLifecycle
   private let windowController = MainWindowController()
   private var quitRequested = false
@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ApplicationQuitTarget 
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    MainMenu.install(for: NSApp, quitTarget: self)
+    MainMenu.install(for: NSApp, quitTarget: self, viewTarget: self)
     server.onStateChange = { [weak self] state in
       self?.render(state)
     }
@@ -57,6 +57,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ApplicationQuitTarget 
     guard windowController.hasPendingDownloads else { return .terminateNow }
     windowController.stopDownloads { sender.reply(toApplicationShouldTerminate: true) }
     return .terminateLater
+  }
+
+  @objc func reloadPage(_ sender: Any?) {
+    windowController.reloadPage()
+  }
+
+  @objc func restartHost(_ sender: Any?) {
+    server.restart()
   }
 
   @objc func quitApplication(_ sender: Any?) {

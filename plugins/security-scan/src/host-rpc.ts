@@ -18,6 +18,7 @@ export function registerHostRpc(ctx: Context, channel: string, handler: RpcHandl
 async function serveRpc(ctx: Context, channel: string, handler: RpcHandler, request: IncomingMessage, response: ServerResponse): Promise<void> {
   const admission = ctx.connection.admit(request)
   if ('rejection' in admission) return send(response, admission.rejection, admission.rejection === 401 ? 'unauthorized' : 'forbidden')
+  if (admission.peer?.principal?.kind !== 'owner') return sendJson(response, 403, { error: 'forbidden' })
   const endpoint = endpointFrom(channel, request.url)
   if (request.method !== 'POST' || endpoint === undefined) return send(response, 404, 'not found')
   if (request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') return send(response, 415, 'content type must be application/json')
@@ -36,8 +37,8 @@ async function serveRpc(ctx: Context, channel: string, handler: RpcHandler, requ
   request.once('aborted', () => abort.abort())
   try {
     sendJson(response, 200, rpcResponse(envelope.data.rpcId, await handler(endpoint, envelope.data.payload, abort.signal, admission.peer)))
-  } catch (error) {
-    send(response, 500, `handler failure: ${String(error)}`)
+  } catch {
+    send(response, 500, 'Internal server error')
   }
 }
 
@@ -81,6 +82,6 @@ function send(response: ServerResponse, status: number, body: string): void {
 }
 
 function sendJson(response: ServerResponse, status: number, body: object): void {
-  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   response.end(JSON.stringify(body))
 }

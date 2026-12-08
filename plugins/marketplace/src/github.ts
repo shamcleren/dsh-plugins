@@ -1,4 +1,4 @@
-/** Public GitHub reads. Gongfeng credentials are never attached to these requests. */
+/** Public GitHub reads. Self-hosted GitLab credentials are never attached to these requests. */
 
 import { z } from 'zod'
 import { MarketplaceError } from './errors.ts'

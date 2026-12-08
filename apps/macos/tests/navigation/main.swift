@@ -40,7 +40,7 @@ func waitFor(_ label: String, _ predicate: () -> Bool) {
   @MainActor static func main() {
     NSApplication.shared.setActivationPolicy(.accessory)
     let service = URL(string: CommandLine.arguments[1])!
-    let external = "https://github.com/TencentBlueKing/bk-aidev/blob/example/source_management.py#L213"
+    let external = "https://github.com/shamcleren/dsh-plugins/blob/main/README.md#L1"
     var opened: [URL] = []
     let controller = MainWindowController(websiteDataStore: .nonPersistent(), openExternal: { opened.append($0) })
     let webView = controller.window!.contentView!.subviews.compactMap { $0 as? WKWebView }.first!

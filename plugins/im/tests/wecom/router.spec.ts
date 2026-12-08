@@ -645,7 +645,7 @@ describe('WeComConversationRouter', () => {
     }))
     const set = vi.fn(async (_conversationKey: string, _sessionId: string) => undefined)
     const router = new WeComConversationRouter(test.api, test.replies, logger(), {
-      allowedUsers: [], adminUsers: [], agentPreset: 'aidev', thinkingText: '处理中', turnTimeoutMs: 1_000,
+      allowedUsers: [], adminUsers: [], agentPreset: 'dev-assistant', thinkingText: '处理中', turnTimeoutMs: 1_000,
     }, {
       defaultWorkspace: defaultWorkspace(),
       bindings: { current: (_key, fallback) => fallback, list: (_key, fallback) => [fallback], set },
@@ -659,7 +659,7 @@ describe('WeComConversationRouter', () => {
     expect(replacement).toMatch(/^session-wecom-[a-f0-9]{32}$/)
     expect(test.prompt.mock.calls[0]?.[0].payload.sessionId).toBe(replacement)
     expect(test.create).toHaveBeenCalledTimes(2)
-    expect(test.create.mock.calls[1]?.[0].payload.agentPreset).toBe('aidev')
+    expect(test.create.mock.calls[1]?.[0].payload.agentPreset).toBe('dev-assistant')
     await router.stop()
   })
 
@@ -964,10 +964,10 @@ describe('WeComConversationRouter', () => {
       allowedUsers: [], adminUsers: ['user-1'], thinkingText: '处理中', turnTimeoutMs: 1_000,
     }, runtime(), writeSettings)
     router.start()
-    router.accept(textFrame('/preset aidev'))
+    router.accept(textFrame('/preset dev-assistant'))
 
-    await vi.waitFor(() => expect(test.replyCalls.at(-1)?.content).toContain('已切换到预设“aidev”'))
-    expect(writeSettings).toHaveBeenCalledWith({ agentPreset: 'aidev' })
+    await vi.waitFor(() => expect(test.replyCalls.at(-1)?.content).toContain('已切换到预设“dev-assistant”'))
+    expect(writeSettings).toHaveBeenCalledWith({ agentPreset: 'dev-assistant' })
     await router.stop()
   })
 

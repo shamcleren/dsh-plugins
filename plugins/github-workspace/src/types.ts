@@ -19,7 +19,16 @@ export interface ProjectStatus {
 export interface Login { status: 'pending' | 'complete' | 'failed'; code?: string }
 export interface State { account: Account | null; ghReady: boolean; gitReady: boolean; projects: Project[]; login: Login | null; tools: ToolsState }
 export interface Preview { id: string; fullName: string; head: string; tree: string; paths: string[]; diff: string; message: string; expiresAt: number }
-export const errorCodes = ['ghMissing', 'gitMissing', 'signIn', 'commandFailed', 'busy', 'stopped', 'invalidRequest', 'unknownProject', 'unsafeDirectory', 'wrongRemote', 'dirty', 'conflict', 'stalePreview', 'sensitiveFile', 'tooLarge', 'nothingToSave', 'pushFailed', 'pullFailed', 'indexRefresh', 'projectCommitFlow', 'projectPushFlow', 'branchChanged', 'accountChanged', 'remoteChanged', 'stagedChanges', 'autoDisabled', 'tooManyChanges', 'readOnly', 'toolDownload', 'toolIntegrity', 'toolUnsupported', 'cryptMissing', 'encryptionRequired', 'encryptionKey', 'encryptionUnlock', 'encryptionUnsafe', 'encryptionAuditLimit'] as const
+export interface ManagedGitHubRepoSummary {
+  fullName: string
+  localPath: string
+  workspaceId?: string
+  branch?: string
+}
+export interface GitHubWorkspaceService {
+  listManagedRepositories(): Promise<ManagedGitHubRepoSummary[]>
+}
+export const errorCodes = ['ghMissing', 'gitMissing', 'signIn', 'networkError', 'rateLimited', 'commandFailed', 'busy', 'stopped', 'invalidRequest', 'unknownProject', 'unsafeDirectory', 'wrongRemote', 'dirty', 'conflict', 'stalePreview', 'sensitiveFile', 'tooLarge', 'nothingToSave', 'pushFailed', 'pullFailed', 'indexRefresh', 'projectCommitFlow', 'projectPushFlow', 'branchChanged', 'accountChanged', 'remoteChanged', 'stagedChanges', 'autoDisabled', 'tooManyChanges', 'readOnly', 'toolDownload', 'toolIntegrity', 'toolUnsupported', 'cryptMissing', 'encryptionRequired', 'encryptionKey', 'encryptionUnlock', 'encryptionUnsafe', 'encryptionAuditLimit'] as const
 export type ErrorCode = typeof errorCodes[number]
 export class WorkspaceError extends Error {
   constructor(readonly code: ErrorCode) { super(code); this.name = 'WorkspaceError' }

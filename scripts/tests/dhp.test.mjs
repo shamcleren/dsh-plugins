@@ -282,6 +282,36 @@ test('plugin exec runs the installed package bin with its DSH home', async t => 
   assert.equal(calls[0][0], process.execPath)
   assert.deepEqual(calls[0][1].slice(1), ['scan', '--target', '/tmp/project'])
   assert.equal(calls[0][2].env.DSH_HOME, f.dshHome)
+  assert.equal(calls[0][2].cwd, process.cwd())
+})
+
+test('update --no-sync skips git checkout sync and --dir= syntax is accepted', async t => {
+  const f = await installed(t)
+  const repo = join(f.scratch, 'repository')
+  await mkdir(join(repo, 'scripts'), { recursive: true })
+  await writeFile(join(repo, 'scripts/bootstrap.mjs'), 'export {}\n')
+  const calls = []
+  await runDhp(['--dir=' + f.directory, 'update', '--no-sync'], {
+    repo, execute: async (...args) => { calls.push(args) },
+  })
+  assert.deepEqual(calls.map(([command, args]) => [command, args]), [
+    [process.execPath, [join(repo, 'scripts/bootstrap.mjs'), '--dir', f.directory]],
+  ])
+})
+
+test('dhp gc prunes old web-profile backups and stale locks while preserving credentials', async t => {
+  const f = await installed(t)
+  const backups = join(f.dshHome, '.dhp-backups')
+  await mkdir(backups, { recursive: true })
+  for (const id of ['0001', '0002', '0003', '0004']) {
+    await mkdir(join(backups, 'web-profile-' + id), { recursive: true })
+  }
+  await writeFile(join(backups, 'credentials-abc.yaml'), 'keep\n', { mode: 0o600 })
+  await writeFile(join(f.directory, '.bootstrap.lock.stale-999-test'), '999\n', { mode: 0o600 })
+  const logs = []
+  assert.equal(await runDhp(['--dir=' + f.directory, 'gc', '--keep=2'], { log: line => logs.push(line) }), 0)
+  assert.match(logs.join('\n'), /Removed 2 old web-profile backup\(s\).*1 stale lock/)
+  assert.equal(await readFile(join(backups, 'credentials-abc.yaml'), 'utf8'), 'keep\n')
 })
 
 test('plugin update --all with no installed catalog plugins does nothing', async t => {

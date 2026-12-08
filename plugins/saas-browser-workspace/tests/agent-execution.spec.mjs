@@ -23,7 +23,7 @@ const handler = (req, res) => {
 const release = body => { pending.setHeader('content-type', 'application/json'); pending.end(JSON.stringify(body)); pending = undefined }
 const site = () => Site.parse({ name: 'Fixture', url: origin + '/debug', allowedOrigins: [origin, appOrigin], emptyText: 'Empty',
   selectors: Object.fromEntries(['search', 'results', 'card', 'name', 'type', 'version', 'tags', 'description'].map(key => [key, '.' + key])),
-  execution: mode === 'readonly' ? [] : [ ['debug', origin, '/debug'], ['use', appOrigin, '/use'] ].map(([mode, origin, path]) => ({ mode, origin, paths: [path], scope: '.chat', input: '.message', submit: '.send', output: '.assistant', busy: '.busy', error: '.error' })) })
+  execution: mode === 'readonly' ? [] : [ ['debug', origin, '/debug', ['配置']], ['use', appOrigin, '/use', ['去使用']] ].map(([mode, origin, path, labels]) => ({ mode, origin, paths: [path], scope: '.chat', input: '.message', submit: '.send', output: '.assistant', busy: '.busy', error: '.error', labels })) })
 
 beforeAll(async () => {
   server = createServer(handler).listen(0, '127.0.0.1'); await once(server, 'listening'); origin = 'http://127.0.0.1:' + server.address().port

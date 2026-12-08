@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionRpcHandler } from '@deepseek-ai/dsh-client-connection'
 import { clientRequestSchema } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ServerResponse } from 'node:http'
 
 /** rc.5's RPC registry loses the caller's webServer scope; use its public Web route and admission APIs. */
 export function registerRpc(ctx: Context, channel: string, handler: ConnectionRpcHandler): void {
@@ -34,13 +34,4 @@ export function registerRpc(ctx: Context, channel: string, handler: ConnectionRp
 }
 function send(response: ServerResponse, value: unknown): void {
   response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); response.end(JSON.stringify(value))
-}
-export function registerEvidence(ctx: Context, handler: (request: IncomingMessage, response: ServerResponse) => Promise<void>): void {
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/api/saas-workspace/evidence', handler: async (request, response) => {
-    const admission = ctx.connection.admit(request)
-    if ('rejection' in admission) { response.writeHead(admission.rejection); response.end(); return }
-    if (admission.peer.principal.kind !== 'owner') { response.writeHead(403); response.end(); return }
-    if (request.method !== 'GET') { response.writeHead(405); response.end(); return }
-    await handler(request, response)
-  } }), 'saas-workspace: authenticated evidence')
 }

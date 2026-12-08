@@ -14,5 +14,7 @@ const hints: Record<string, AgentLocaleKey> = {
   'execution-in-progress': 'busyHelp', 'execution-uncertain': 'uncertainHelp', 'submission-uncertain': 'uncertainHelp',
   'interrupted-execution': 'uncertainHelp', 'execution-page-changed': 'uncertainHelp', 'execution-scope-unavailable': 'uncertainHelp',
   'result-timeout': 'uncertainHelp', 'execution-journal-unavailable': 'journalHelp',
+  'invalid-site': 'invalidSiteHelp', 'config-site-readonly': 'configReadOnlyHelp', 'duplicate-site-id': 'duplicateSiteHelp',
+  'unknown-site': 'unknownSiteHelp', 'site-limit': 'siteLimitHelp', 'session-limit': 'sessionLimitHelp',
 }
 export function errorHint(code: string | undefined, t: AgentTranslate): string { return t(code && hints[code] || 'error') }

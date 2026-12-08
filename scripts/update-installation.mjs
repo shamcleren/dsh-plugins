@@ -1,16 +1,13 @@
 import { homeProfileNeedsUpdate, prepareHomeProfile, publishHomeProfile, recoverHomeProfile, discardHomeProfile } from './home-compatibility.mjs'
 /** Staged, rollback-capable updates of installer-owned runtime and app files. */
-import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { promisify } from 'node:util'
 import { quote, writeDhpLauncher } from './dhp-command.mjs'
 import { assertInstallationIdle } from './installation.mjs'
 import { launcherIntegrity, treeDigest } from './installation-integrity.mjs'
 import { preparePrivateNode } from './private-node.mjs'
 
-const capture = promisify(execFile)
 const marker = 'bootstrap-state.json'
 const journalName = '.update-transaction.json'
 const managed = /^(?:node|runtime|bin\/(?:dsh|dsh\.mjs|process\.mjs|dhp)|native-app\.json|bootstrap-state\.json|(?:apps\/)?[^/\\]+\.app)$/
@@ -160,7 +157,7 @@ export async function updateInstallation({ root, repo, state, release, nodeExecu
       await mkdir(runtime)
       for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) await cp(join(repo, 'runtime', name), join(runtime, name))
       log('Updating the locked official runtime to ' + release.dshVersion + '…')
-      await execute('npm', ['exec', '--yes', '--registry=https://registry.npmjs.org/', '--package=pnpm@' + release.pnpmVersion,
+      await execute('npm', ['exec', '--yes', '--ignore-scripts', '--registry=https://registry.npmjs.org/', '--package=pnpm@' + release.pnpmVersion,
         '--', 'pnpm', 'install', '--frozen-lockfile', '--ignore-scripts', '--prod'], { cwd: runtime, env: buildEnv })
       await execute(nodeExecutable, [join(runtime, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), '--version'], { cwd: runtime, env: buildEnv })
     }

@@ -13,7 +13,7 @@
 - 悬停朝向、点击挥手、拖拽任意摆放；任务卡变化不会移动宠物本体。
 - 正常退出前保存最后位置；重启后恢复到同一位置，支持多显示器。
 - 在 `Settings → Plugins` 中开关宠物、选择宠物和修改尺寸。
-- 开箱内置 5 个本地自定义宠物，也可继续导入其他兼容宠物包。
+- 开箱内置精简 starter 宠物 `maltese`，并支持从 `~/.dsh/desktop-pet/packs/` 或 `~/.codex/pets/` 导入其他兼容宠物包。
 - 通用 v1/v2 Codex 宠物包解析、校验和缩略图选择。
 
 ## DSH 插件结构
@@ -38,17 +38,20 @@
 
 ## 宠物资源
 
-插件开箱内置以下 5 个由仓库所有者提供的自定义宠物：
+插件开箱内置精简 starter 宠物包，保证首次安装即开即用且保持发布包轻量：
 
 | ID | 显示名称 | 格式 |
 | --- | --- | --- |
-| `xiaobai` | 小白 | v2，8×11 |
-| `xiaobai-no-wave` | 小白·无浪 | v2，8×11 |
 | `maltese` | maltese | v2，8×11 |
-| `pikachu-local` | pikachu-local | v1，8×9 |
-| `xiaohuang_webp` | 线条小狗小黄 | v1，8×9 |
 
-首次启动会把内置包复制到 `DSH_HOME/desktop-pet/packs/`。插件仍会从当前用户的 `~/.codex/pets/` 只读扫描其他合法宠物包；没有安装 Codex 也不影响内置宠物使用。用户也可以自行把有权使用的兼容宠物包放进目标目录。
+首次启动会把内置包幂等复制到 `DSH_HOME/desktop-pet/packs/`（默认 `~/.dsh/desktop-pet/packs/`），不会覆盖已存在的同 ID 宠物包。
+
+### 导入自定义宠物包
+
+你可以通过以下两种方式添加任意自定义或 Codex 兼容宠物包（无需重新安装插件）：
+
+1. **直接放入 DSH 数据目录**：将宠物包目录复制到 `~/.dsh/desktop-pet/packs/<pet-id>/`（或自定义 `DSH_HOME/desktop-pet/packs/<pet-id>/`）。
+2. **从 Codex 宠物目录自动导入**：将合法宠物包放入 `~/.codex/pets/<pet-id>/`（可通过 `sourceDir` 配置）；启动时插件会以只读方式扫描并幂等复制合法包到 `DSH_HOME/desktop-pet/packs/`。未安装 Codex 不影响内置宠物使用。
 
 每个宠物包是一个独立目录：
 
@@ -100,7 +103,7 @@ pnpm --filter @shamcleren/dsh-pet check
 
 ```bash
 pnpm --filter @shamcleren/dsh-pet pack --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/shamcleren-dsh-pet-0.2.7.tgz
+dsh plugin --profile web add ./artifacts/shamcleren-dsh-pet-0.3.0.tgz
 ```
 
 也可以在开发期间先执行 `pnpm build`，再把当前目录作为本地插件加入：

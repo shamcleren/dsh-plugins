@@ -10,8 +10,8 @@ const validV2 = JSON.stringify({
 })
 
 const validV1 = JSON.stringify({
-  id: 'pikachu-local',
-  displayName: 'pikachu-local',
+  id: 'sample-v1',
+  displayName: 'Sample V1',
   spritesheetPath: 'spritesheet.webp',
 })
 

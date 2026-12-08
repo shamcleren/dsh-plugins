@@ -1,13 +1,12 @@
 /**
- * Shared contract between the host picker route (`src/server.ts`) and the
- * browser settings card (`src/client/`). Kept dependency-free so the client
- * bundle can import it without pulling in node-only host code.
+ * Shared contract between the host routes (`src/server.ts`) and the browser
+ * client (`src/client/`). Kept dependency-free so the client bundle can import
+ * it without pulling in node-only host code.
  *
- * The routes deliberately live outside `/api/`: that prefix is owned by
- * `dsh-client-connection` and enforces Host/Origin fencing plus a browser
- * cookie, which would 401 the thumbnail fetches. These are read-only,
- * loopback-served, non-sensitive assets (pet list + the user's own
- * spritesheets), so they are public like non-index static assets.
+ * All `/desktop-pet/*` routes are owner-authenticated via DSH's host
+ * connection admission (`ctx.connection.admit(request)` + `principal.kind ===
+ * 'owner'`). Same-origin browser `fetch`, `EventSource`, and CSS image loads
+ * automatically send the DSH browser session cookie.
  */
 
 export const PET_PACKS_PATH = '/desktop-pet/packs'
@@ -24,8 +23,16 @@ export function canonicalPetId(petId: string): string {
 }
 
 /**
- * Polled by the resident client bundle. Returns the next session id the user
- * clicked in the pet's task list (consumed once), or 204 when none is pending.
+ * Authenticated Server-Sent Events stream (`GET`) pushing `activate` events
+ * immediately to every connected browser tab when a user clicks a task row in
+ * the native pet window.
+ */
+export const PET_EVENTS_PATH = '/desktop-pet/events'
+
+/**
+ * Authenticated fallback endpoint (`POST` only) that consumes one pending
+ * session activation when SSE is unavailable, returning `200 {"sessionId"}` or
+ * `204` when none is pending.
  */
 export const PET_ACTIVATE_PATH = '/desktop-pet/activate'
 

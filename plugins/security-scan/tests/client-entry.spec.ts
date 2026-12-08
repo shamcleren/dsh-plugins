@@ -69,3 +69,19 @@ it('accepts only report navigation on the current DSH origin and page', async ()
   expect(reportLinkId(base + '#dsh-security-report=../../private', base)).toBeUndefined()
   expect(reportLinkId('javascript:alert(1)', base)).toBeUndefined()
 })
+
+it('wires listIntegrations through the /security-scan RPC channel and validates the payload', async () => {
+  const dispose: Array<() => void> = [], register = vi.fn(), slots = vi.fn((_slot: string, callback: () => void) => callback())
+  const call = vi.fn(async () => ({ ok: true as const, value: { imNotify: { available: true, targets: [{ id: 't1', platform: 'wecom', label: 'Ops', accountId: 'a1' }] }, githubWorkspace: { available: true, repositories: [{ fullName: 'org/app', localPath: '/srv/app', branch: 'main' }] } } }))
+  apply({ effect: callback => { const result = callback(); if (typeof result === 'function') dispose.push(result as () => void) }, locale: { register: vi.fn(), bind: () => (key: string) => key },
+    connection: { rpc: { call: call as never } }, slots: { inject: slots, register }, layout: { selectPanel: vi.fn() }, uiWorkspace: { openSession: vi.fn() } })
+  const surface = register.mock.calls[1]![1]
+  const view = surface({})
+  const integrations = await view.props.remote.listIntegrations()
+  expect(call).toHaveBeenCalledWith('/security-scan', 'listIntegrations', {})
+  expect(integrations).toEqual({
+    imNotify: { available: true, targets: [{ id: 't1', platform: 'wecom', label: 'Ops', accountId: 'a1' }] },
+    githubWorkspace: { available: true, repositories: [{ fullName: 'org/app', localPath: '/srv/app', branch: 'main' }] },
+  })
+  for (const cleanup of dispose.reverse()) cleanup()
+})

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { managePlugin, updateInstalledPlugins } from '../plugins.mjs'
+import { managePlugin, releaseArtifact, updateInstalledPlugins } from '../plugins.mjs'
 
 const repository = fileURLToPath(new URL('../../', import.meta.url))
 const catalog = JSON.parse(await readFile(join(repository, 'marketplace.json'), 'utf8'))
@@ -22,13 +22,20 @@ async function fixture(t, id = 'im', legacy = false) {
   const profile = join(dshHome, 'profiles/web')
   const entry = catalog.plugins.find(entry => entry.id === id)
   const folder = id === 'trusted-marketplace' ? 'marketplace' : id
+  const localPath = entry.artifact.path ?? ('artifacts/' + (entry.artifact.url ?? '').split('/').at(-1))
+  const entryBytes = await releaseArtifact(repository, entry)
+  const fixtureEntry = { ...entry, artifact: { ...entry.artifact, path: localPath } }
+  const fixtureCatalog = {
+    ...catalog,
+    plugins: catalog.plugins.map(item => item.id === id ? fixtureEntry : item),
+  }
   for (const path of [profile, join(directory, 'bin'), join(directory, 'runtime/node_modules/@deepseek-ai/dsh'),
     join(directory, 'runtime/node_modules/.bin'), join(repo, 'artifacts'), join(repo, 'plugins', folder)]) await mkdir(path, { recursive: true })
   await writeFile(join(directory, 'bootstrap-state.json'), JSON.stringify({ owner: 'shamcleren/dsh-plugin/bootstrap-v1', schemaVersion: legacy ? 1 : 2, status: 'ready', dshHome }))
   await writeFile(join(directory, 'runtime/node_modules/@deepseek-ai/dsh/package.json'), JSON.stringify({ version: entry.dshVersion }))
   await writeFile(join(directory, 'bin/dsh'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
-  await cp(join(repository, 'marketplace.json'), join(repo, 'marketplace.json'))
-  await cp(join(repository, entry.artifact.path), join(repo, entry.artifact.path))
+  await writeFile(join(repo, 'marketplace.json'), JSON.stringify(fixtureCatalog, null, 2) + '\n')
+  await writeFile(join(repo, localPath), entryBytes)
   for (const file of ['package.json', 'cordis.patch.yml']) await cp(join(repository, 'plugins', folder, file), join(repo, 'plugins', folder, file))
   await writeFile(join(profile, 'package.json'), JSON.stringify({ dependencies: { '@example/existing': '1.0.0' }, dsh: { profile: { bundles: baseBundles } } }))
   await writeFile(join(profile, 'pnpm-lock.yaml'), 'existing lockfile\n')
@@ -56,7 +63,7 @@ async function fixture(t, id = 'im', legacy = false) {
     await writeFile(join(profile, 'package.json'), JSON.stringify(manifest))
   }
   const options = { directory, repo, plugin: id, execute, log: line => logs.push(line) }
-  return { ...options, options, scratch, profile, dshHome, entry, calls, logs, execute }
+  return { ...options, options, scratch, profile, dshHome, entry: fixtureEntry, entryBytes, calls, logs, execute }
 }
 
 test('short install verifies and caches a release, invokes official CLI, and applies before-Web placement', async t => {
@@ -118,7 +125,7 @@ test('missing, ambiguous, incompatible or tampered releases fail before mutation
   bytes[0] ^= 1
   await writeFile(path, bytes)
   await assert.rejects(managePlugin({ ...f.options, action: 'install' }), /SHA-256 mismatch/)
-  await cp(join(repository, f.entry.artifact.path), path)
+  await writeFile(path, f.entryBytes)
   const data = await json(join(f.repo, 'marketplace.json'))
   const entry = data.plugins.find(entry => entry.id === f.entry.id)
   entry.version = '9.9.9'
@@ -238,8 +245,14 @@ test('concurrent plugin commands cannot modify the same profile', async t => {
 test('update --all reinstalls declared catalog plugins and skips uninstalled ones', async t => {
   const f = await fixture(t)
   const other = catalog.plugins.find(entry => entry.id === 'wecom-tools')
+  const otherPath = other.artifact.path ?? ('artifacts/' + (other.artifact.url ?? '').split('/').at(-1))
+  const otherBytes = await releaseArtifact(repository, other)
   await mkdir(join(f.repo, 'plugins/wecom-tools'), { recursive: true })
-  await cp(join(repository, other.artifact.path), join(f.repo, other.artifact.path))
+  await writeFile(join(f.repo, otherPath), otherBytes)
+  const localCatalog = await json(join(f.repo, 'marketplace.json'))
+  const otherEntry = localCatalog.plugins.find(item => item.id === 'wecom-tools')
+  otherEntry.artifact = { ...otherEntry.artifact, path: otherPath }
+  await writeFile(join(f.repo, 'marketplace.json'), JSON.stringify(localCatalog, null, 2) + '\n')
   await cp(join(repository, 'plugins/wecom-tools/package.json'), join(f.repo, 'plugins/wecom-tools/package.json'))
   await managePlugin({ ...f.options, action: 'install' })
   const installed = join(f.profile, 'node_modules', f.entry.package)

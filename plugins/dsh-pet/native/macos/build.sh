@@ -21,9 +21,16 @@ SOURCES=(
 mkdir -p "${OUT_DIR}/Contents/MacOS" "${OUT_DIR}/Contents/Resources"
 cp Info.plist "${OUT_DIR}/Contents/Info.plist"
 
+SWIFTC_ARGS=()
+if [[ -n "${CLANG_MODULE_CACHE_PATH:-}" ]]; then
+  mkdir -p "${CLANG_MODULE_CACHE_PATH}"
+  SWIFTC_ARGS=(-module-cache-path "${CLANG_MODULE_CACHE_PATH}")
+fi
+
 for arch in arm64 x86_64; do
   xcrun swiftc \
     -target "${arch}-apple-macos12.0" \
+    ${SWIFTC_ARGS[@]+"${SWIFTC_ARGS[@]}"} \
     "${SOURCES[@]}" \
     -o "${BUILD_DIR}/${APP_NAME}-${arch}" \
     -framework AppKit

@@ -1,6 +1,5 @@
 packages:
   - plugins/*
-  - packages/*
 packageExtensions:
   '@changfenhuang/dsh-genui@0.16.0':
     dependencies:
@@ -305,3 +304,5 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-workspace-changes@0.2.1-rc.5'
   - '@deepseek-ai/dsh-workspace@0.2.1-rc.5'
   - '@deepseek-ai/dsh@0.2.1-rc.5'
+allowBuilds:
+  protobufjs: set this to true or false

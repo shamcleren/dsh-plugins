@@ -16,13 +16,15 @@ sh scripts/init.sh
 
 安装后会将 `dhp` 链到 `~/.local/bin`，必要时在 shell 配置中追加带标记的 PATH 设置。新开终端后生效；仓库内可直接用 `./dhp`。
 
-## 工作台预检与场景组合
+## 工作台预检、场景装配与空间清理
 
-安装后使用 `dhp doctor` 或 `dhp update --check` 检查所有已安装第三方插件的目标版本声明、安装锁、待恢复事务、启动入口、凭据文件权限、运行进程、端口和保留备份。检查不修改配置、不显示凭据值，也不自动停止服务或删除锁。完整内容摘要、凭据格式和替换包验证仍在更新事务中执行。
+安装后使用 `dhp doctor` 或 `dhp update --check` 检查所有已安装第三方插件的目标版本声明、安装锁（含 `.local-plugin.lock`）、待恢复事务、启动入口、凭据文件权限、运行进程、端口和保留备份。检查不修改配置、不显示凭据值，也不自动停止服务或删除锁。完整内容摘要、凭据格式和替换包验证仍在更新事务中执行。
 
-`dhp mode list` 列出远程开发和资料简报两套组合；`dhp mode plan remote-development` 或 `dhp mode plan research-briefing` 显示所需插件、缺失项、账号/模型准备及任务示例。它是只读准备预览，不修改默认预设、绑定账号或创建定时任务。场景清单以 `docs/modes.json` 为准。
+`dhp mode list` 列出四套审核场景（`remote-development`、`devsecops-workbench`、`research-briefing`、`enterprise-ops`）；`dhp mode plan <场景 ID>` 只读预览所需插件、准备步骤与任务示例；`dhp mode apply <场景 ID> [--dry-run]` 可一键安装缺失的 catalog 插件（不改写用户模型、凭据、默认预设或定时任务）。场景清单以 `docs/modes.json` 为准。
 
-启动 Web 服务会等待本次子进程输出的授权地址并检查服务就绪；启动失败返回非零状态并给出日志路径。旧日志或同端口上的其他服务不能作为本次启动成功的依据。
+启动 Web 服务会等待本次子进程输出的授权地址并检查服务就绪，终端直接输出访问地址并对持久化日志中的 bearer token 脱敏；启动失败返回非零状态并给出日志路径。旧日志或同端口上的其他服务不能作为本次启动成功的依据。
+
+日常维护可使用 `dhp gc [--keep N]` 清理多余的历史 `web-profile-*` 备份（默认保留最近 3 份）与已确认失效的 `*.stale-*` 锁备份；绝不删除凭据备份、活动锁或未知文件。`dhp update --no-sync` 支持在离线或自定义检出环境下跳过 GitHub `main` 同步直接更新。全局目录参数同时支持 `--dir DIR` 与 `--dir=DIR`。
 
 ## 自定义安装
 

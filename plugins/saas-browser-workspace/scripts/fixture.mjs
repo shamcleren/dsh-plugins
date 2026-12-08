@@ -67,8 +67,8 @@ export async function startFixture({ requireLogin = false, indirectConfig = fals
   })
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   origin = `http://127.0.0.1:${server.address().port}`
-  return { server, origin, stats, site: { name: '智能体服务市场 · 本地演示', url: origin + '/agents', allowedOrigins: [origin, ...(requireLogin ? [origin.replace('127.0.0.1', 'localhost')] : [])], blockedHosts: [], ...(approvals ? { approvalPaths: ['/agents/config'] } : {}),
-    ...(execution ? { execution: ['debug', 'use'].map(mode => ({ mode, origin, paths: [mode === 'debug' ? '/agents/config' : '/use'], scope: '.' + mode + '-chat', input: '.message', submit: '.send', output: '.reply', busy: '.send.busy', error: '.error' })) } : {}),
+  return { server, origin, stats, site: { name: '智能体服务市场 · 本地演示', url: origin + '/agents', allowedOrigins: [origin, ...(requireLogin ? [origin.replace('127.0.0.1', 'localhost')] : [])], blockedHosts: [], readOnlyLabels: ['去配置调试', '配置调试', '查看配置', '智能体开发'], ...(approvals ? { approvalPaths: ['/agents/config'] } : {}),
+    ...(execution ? { execution: ['debug', 'use'].map(mode => ({ mode, origin, paths: [mode === 'debug' ? '/agents/config' : '/use'], scope: '.' + mode + '-chat', input: '.message', submit: '.send', output: '.reply', busy: '.send.busy', error: '.error', labels: mode === 'use' ? ['去使用'] : ['配置'] })) } : {}),
     selectors: { search: '.div-input[contenteditable="true"]', results: '.g-resource-list', card: '.resource-card-home', name: '.resource-card-name', type: '.agent-type', version: '.resource-version', tags: '.tag-home', description: '.resource-card-description' }, emptyText: '暂无智能体', screenshotMasks: [] },
     close: () => new Promise(resolve => server.close(resolve)) }
 }

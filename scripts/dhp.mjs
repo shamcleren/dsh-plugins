@@ -27,7 +27,9 @@ Commands:
   update --check                     preview upgrade checks without changing the installation
   mode list                          list reviewed workbench compositions
   mode plan <id>                     preview plugins, setup and a task prompt (read-only)
-  update [--rebuild]                  update pinned DSH, installed catalog plugins and app
+  mode apply <id> [--dry-run]        install missing plugins for a workbench composition
+  gc [--keep N]                      prune old web-profile backups (default keep 3) and stale lock backups
+  update [--rebuild] [--no-sync]     update pinned DSH, installed catalog plugins and app
   help
 
 Examples:
@@ -47,6 +49,10 @@ function globalArgs(argv) {
     if (token === '--dir') {
       const value = rest.shift()
       if (!value || value.startsWith('-')) throw new Error('--dir requires a directory')
+      dir = resolve(value)
+    } else if (token.startsWith('--dir=')) {
+      const value = token.slice('--dir='.length)
+      if (!value) throw new Error('--dir requires a directory')
       dir = resolve(value)
     } else if (token === '-h' || token === '--help') return { dir, rest: ['help'] }
     else throw new Error('Unknown global flag: ' + token)
@@ -70,9 +76,42 @@ export async function runDhp(argv, hooks = {}) {
     return (await doctor({ directory, repo, log: hooks.log, inspect: hooks.inspect, probe: hooks.probe })).ok ? 0 : 1
   }
   if (command === 'mode') {
-    if (rest.length > 3) throw new Error('Usage: dhp mode list | dhp mode plan <id>')
+    const action = rest[1]
+    if (action === 'apply') {
+      const id = rest[2]
+      const flags = rest.slice(3)
+      if (!id || id.startsWith('-') || flags.some(flag => !['--dry-run', '--source'].includes(flag))) {
+        throw new Error('Usage: dhp mode apply <id> [--dry-run] [--source]')
+      }
+      const { applyMode } = await import('./modes.mjs')
+      await applyMode({
+        id, dryRun: flags.includes('--dry-run'), source: flags.includes('--source'),
+        directory, repo, execute: hooks.execute, log: hooks.log,
+      })
+      return 0
+    }
+    if (rest.length > 3) throw new Error('Usage: dhp mode list | dhp mode plan <id> | dhp mode apply <id> [--dry-run] [--source]')
     const { describeModes } = await import('./modes.mjs')
-    await describeModes({ action: rest[1], id: rest[2], directory, repo, log: hooks.log })
+    await describeModes({ action, id: rest[2], directory, repo, log: hooks.log })
+    return 0
+  }
+  if (command === 'gc') {
+    const flags = rest.slice(1)
+    let keep = 3
+    for (let index = 0; index < flags.length; index++) {
+      const flag = flags[index]
+      if (flag === '--keep') {
+        const value = flags[++index]
+        if (!value || !/^\d+$/.test(value)) throw new Error('Usage: dhp gc [--keep N]')
+        keep = Number(value)
+      } else if (flag.startsWith('--keep=')) {
+        const value = flag.slice('--keep='.length)
+        if (!/^\d+$/.test(value)) throw new Error('Usage: dhp gc [--keep N]')
+        keep = Number(value)
+      } else throw new Error('Usage: dhp gc [--keep N]')
+    }
+    const { gcInstallation } = await import('./gc.mjs')
+    await gcInstallation({ directory, repo, keep, log: hooks.log })
     return 0
   }
   if (command === 'plugin' || command === 'p') {
@@ -132,9 +171,11 @@ export async function runDhp(argv, hooks = {}) {
   }
   if (command === 'update') {
     const flags = rest.slice(1)
-    if (flags.some(flag => flag !== '--rebuild')) throw new Error('Usage: dhp update [--rebuild]')
+    if (flags.some(flag => !['--rebuild', '--no-sync'].includes(flag))) throw new Error('Usage: dhp update [--rebuild] [--no-sync]')
     const execute = hooks.execute ?? run
-    await execute('/bin/sh', [join(repo, 'scripts/sync-release-checkout.sh'), repo], { cwd: repo })
+    if (!flags.includes('--no-sync')) {
+      await execute('/bin/sh', [join(repo, 'scripts/sync-release-checkout.sh'), repo], { cwd: repo })
+    }
     await execute(process.execPath, [
       join(repo, 'scripts/bootstrap.mjs'), '--dir', directory,
       ...(flags.includes('--rebuild') ? ['--rebuild-app'] : []),

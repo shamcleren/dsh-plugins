@@ -65,17 +65,25 @@ export function parsePets(value: unknown): PetPickerItem[] {
 /** Live-editing controller: pet size edits are staged locally, selection commits immediately. */
 export class DesktopPetCardController {
   private readonly store: SnapshotStore<DesktopPetCardState>
+  private readonly unsubscribeScope: () => void
+  private readonly abortController = new AbortController()
+  private readonly fetchFn: typeof fetch
   private petSizeDraft: string
   private pets: PetPickerItem[] = []
   private petsLoading = true
   private petsFailed = false
   private disposed = false
 
-  constructor(private readonly scope: ConfigForm<PetSettings>) {
+  constructor(
+    private readonly scope: ConfigForm<PetSettings>,
+    fetchFn: typeof fetch = (input, init) => globalThis.fetch(input, init),
+  ) {
+    this.fetchFn = fetchFn
     const value = scope.getSnapshot().value
     this.petSizeDraft = value === undefined ? '' : String(value.petSize)
     this.store = createStore(this.projection())
-    scope.subscribe(() => {
+    this.unsubscribeScope = scope.subscribe(() => {
+      if (this.disposed) return
       const next = scope.getSnapshot().value
       if (next !== undefined) {
         this.petSizeDraft = String(next.petSize)
@@ -111,18 +119,24 @@ export class DesktopPetCardController {
     }
   }
 
-  /** Stop background work so a late fetch cannot publish into a dead card. */
+  /** Detach the settings listener and abort any in-flight pack fetch. */
   dispose(): void {
+    if (this.disposed) return
     this.disposed = true
+    this.unsubscribeScope()
+    this.abortController.abort()
   }
 
   private async loadPets(): Promise<void> {
     try {
-      const response = await fetch(PET_PACKS_PATH)
+      const response = await this.fetchFn(PET_PACKS_PATH, {
+        credentials: 'same-origin',
+        signal: this.abortController.signal,
+      })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       this.pets = parsePets(await response.json())
     } catch {
-      this.petsFailed = true
+      if (!this.disposed) this.petsFailed = true
     } finally {
       this.petsLoading = false
       if (!this.disposed) this.publish()

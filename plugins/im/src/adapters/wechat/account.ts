@@ -51,9 +51,17 @@ export class WeChatAccount {
   async stop(): Promise<void> {
     this.abort.abort()
     await this.task
-    await notifyLifecycle(this.credentials, 'stop').catch((error: unknown) => {
+    const credentials = await this.liveCredentials()
+    await notifyLifecycle(credentials, 'stop').catch((error: unknown) => {
       this.logger.warn(`wechat: notify stop failed for ${this.credentials.accountId}: ${String(error)}`)
     })
+  }
+
+  private async liveCredentials(): Promise<WeChatAccountCredentials> {
+    const token = await this.store.resolveToken?.(this.credentials.accountId)
+    return token === undefined || token === this.credentials.token
+      ? this.credentials
+      : { ...this.credentials, token }
   }
 
   async sendText(userId: string, text: string, contextToken?: string): Promise<void> {
@@ -66,8 +74,9 @@ export class WeChatAccount {
   async sendImage(userId: string, bytes: Buffer, contextToken?: string): Promise<void> {
     const replyToken = contextToken ?? this.store.contextToken(this.credentials.accountId, userId)
     if (bytes.length > this.mediaMaxBytes) throw mediaFailure('read', new Error('size limit'))
+    const credentials = await this.liveCredentials()
     const uploaded = await uploadImage({
-      ...this.credentials,
+      ...credentials,
       userId,
       bytes,
       cdnBaseUrl: DEFAULT_CDN_BASE_URL,
@@ -91,8 +100,9 @@ export class WeChatAccount {
     if (bytes.length > this.mediaMaxBytes) throw new Error('wechat: outbound file exceeds mediaMaxBytes')
     const signal = this.abort.signal
     signal.throwIfAborted()
+    const credentials = await this.liveCredentials()
     const uploaded = await uploadMedia({
-      ...this.credentials, userId, bytes, cdnBaseUrl: DEFAULT_CDN_BASE_URL, signal,
+      ...credentials, userId, bytes, cdnBaseUrl: DEFAULT_CDN_BASE_URL, signal,
       mediaType: name === undefined ? UploadMediaType.VIDEO : UploadMediaType.FILE,
     }).catch(error => { throw mediaFailure('upload', error) })
     const replyToken = contextToken ?? this.store.contextToken(this.credentials.accountId, userId)
@@ -102,8 +112,9 @@ export class WeChatAccount {
   }
 
   private async send(userId: string, item: MessageItem, contextToken?: string): Promise<void> {
-    if (this.delivery) return this.delivery.send(this.credentials, userId, item, contextToken, this.abort.signal)
-    await sendMessage({ ...this.credentials, userId, item, signal: this.abort.signal,
+    const credentials = await this.liveCredentials()
+    if (this.delivery) return this.delivery.send(credentials, userId, item, contextToken, this.abort.signal)
+    await sendMessage({ ...credentials, userId, item, signal: this.abort.signal,
       ...contextToken === undefined ? {} : { contextToken } })
   }
 
@@ -112,8 +123,10 @@ export class WeChatAccount {
     // Router-owned cancellation must still finish while account shutdown aborts polling.
     const typingSignal = status === 1
       ? AbortSignal.any([this.abort.signal, ...(signal === undefined ? [] : [signal])]) : signal
+    typingSignal?.throwIfAborted()
+    const credentials = await this.liveCredentials()
     await sendTyping({
-      ...this.credentials,
+      ...credentials,
       userId,
       ...replyToken === undefined ? {} : { contextToken: replyToken },
       status,
@@ -122,7 +135,7 @@ export class WeChatAccount {
   }
 
   private async monitor(): Promise<void> {
-    await notifyLifecycle(this.credentials, 'start').catch((error: unknown) => {
+    await notifyLifecycle(await this.liveCredentials(), 'start').catch((error: unknown) => {
       this.logger.warn(`wechat: notify start failed for ${this.credentials.accountId}: ${String(error)}`)
     })
     let cursor = this.store.cursor(this.credentials.accountId)
@@ -130,7 +143,8 @@ export class WeChatAccount {
     let failures = 0
     while (!this.abort.signal.aborted) {
       try {
-        const update = await getUpdates({ ...this.credentials, cursor, timeoutMs, signal: this.abort.signal })
+        const credentials = await this.liveCredentials()
+        const update = await getUpdates({ ...credentials, cursor, timeoutMs, signal: this.abort.signal })
         if (this.abort.signal.aborted) break
         if ((update.ret ?? 0) !== 0 || (update.errcode ?? 0) !== 0) {
           throw new Error(`wechat: getupdates ret=${update.ret ?? 0} errcode=${update.errcode ?? 0}: ${update.errmsg ?? ''}`)
@@ -148,7 +162,7 @@ export class WeChatAccount {
             if (message.contextToken !== undefined) {
               await this.store.saveContextToken(message.accountId, message.userId, message.contextToken)
             }
-            await this.delivery?.observe(this.credentials, message.userId, message.messageId)
+            await this.delivery?.observe(credentials, message.userId, message.messageId)
             await this.onMessage(message)
             this.messageFailures.delete(failureKey)
           } catch (error) {

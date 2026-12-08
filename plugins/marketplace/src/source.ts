@@ -1,9 +1,12 @@
 /** Repository addresses accepted by the Git repository marketplace. */
 import { MarketplaceError } from './errors.ts'
-export const GONGFENG_ORIGIN = 'https://gitlab.example.com/'
 export const GITHUB_ORIGIN = 'https://github.com/'
 export const DEFAULT_REPOSITORY_URL = 'https://github.com/shamcleren/dsh-plugins'
 
+/**
+ * Repository host family.
+ * `'gongfeng'` is the wire-compatible identifier for a configured self-hosted GitLab / enterprise Git OAuth origin.
+ */
 export type RepositoryHost = 'gongfeng' | 'github'
 
 export interface RepositoryAddress {
@@ -13,27 +16,29 @@ export interface RepositoryAddress {
   readonly repositoryUrl: string
 }
 
-/** Accept one Host-configured Gongfeng origin, never an arbitrary credential destination. */
-export function gongfengOrigin(value: string): string {
-  const url = new URL(value)
+/** Accept one Host-configured self-hosted GitLab origin, never an arbitrary credential destination. */
+export function gitlabOrigin(value: string): string {
+  let url: URL
+  try { url = new URL(value) }
+  catch { throw new MarketplaceError('source-invalid', 'The trusted self-hosted GitLab address must be an HTTPS origin') }
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
     || !['', '/'].includes(url.pathname) || url.hostname === 'github.com') {
-    throw new MarketplaceError('source-invalid', 'The trusted Gongfeng address must be an HTTPS origin')
+    throw new MarketplaceError('source-invalid', 'The trusted self-hosted GitLab address must be an HTTPS origin')
   }
   return url.origin + '/'
 }
 
-export function parseRepositoryUrl(value: string, trustedGongfengOrigin = GONGFENG_ORIGIN): RepositoryAddress {
+export function parseRepositoryUrl(value: string, trustedGitlabOrigin?: string): RepositoryAddress {
   const text = value.trim()
   let url: URL
   try { url = new URL(text) }
   catch { throw new MarketplaceError('source-invalid', 'Use a complete HTTPS repository home URL') }
-  const trusted = gongfengOrigin(trustedGongfengOrigin)
+  const trusted = trustedGitlabOrigin === undefined ? undefined : gitlabOrigin(trustedGitlabOrigin)
   const known = url.origin === 'https://github.com' ? { host: 'github' as const, baseUrl: GITHUB_ORIGIN }
-    : url.origin + '/' === trusted ? { host: 'gongfeng' as const, baseUrl: trusted } : undefined
+    : trusted !== undefined && url.origin + '/' === trusted ? { host: 'gongfeng' as const, baseUrl: trusted } : undefined
   // Tokens for one host must never be attached to the other.
   if (known === undefined || url.username || url.password || url.search || url.hash ||
-      /[%\\\u0000-\u0020]/u.test(text)) throw new MarketplaceError('source-untrusted', 'Use GitHub or the Gongfeng origin configured by this Host')
+      /[%\\\u0000-\u0020]/u.test(text)) throw new MarketplaceError('source-untrusted', 'Use GitHub or a self-hosted GitLab origin configured in this plugin')
   const repository = url.pathname.replace(/^\//u, '').replace(/\/$/u, '').replace(/\.git$/u, '')
   const segments = repository.split('/')
   const depth = known.host === 'github' ? segments.length === 2 : segments.length >= 2
@@ -43,6 +48,6 @@ export function parseRepositoryUrl(value: string, trustedGongfengOrigin = GONGFE
 }
 
 /** Host of a typed address, or undefined while the address is incomplete. */
-export function repositoryHost(value: string, trustedGongfengOrigin?: string): RepositoryHost | undefined {
-  try { return parseRepositoryUrl(value, trustedGongfengOrigin).host } catch { return undefined }
+export function repositoryHost(value: string, trustedGitlabOrigin?: string): RepositoryHost | undefined {
+  try { return parseRepositoryUrl(value, trustedGitlabOrigin).host } catch { return undefined }
 }

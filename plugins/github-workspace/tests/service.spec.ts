@@ -1,9 +1,11 @@
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as sourceLock from '../src/lock.js'
 import * as sourceService from '../src/service.js'
 import { commandEnvironment, execute as cleanupCommand, type CommandOptions, type Execute } from '../src/process.js'
 import { TestResources } from './resources.js'
@@ -16,6 +18,8 @@ const { WorkspaceService }: typeof sourceService = packaged
   ? await import(pathToFileURL(join(packaged, 'lib/service.js')).href) : sourceService
 const { WorkspaceError }: typeof sourceTypes = packaged
   ? await import(pathToFileURL(join(packaged, 'lib/types.js')).href) : sourceTypes
+const { repoLockPath }: typeof sourceLock = packaged
+  ? await import(pathToFileURL(join(packaged, 'lib/lock.js')).href) : sourceLock
 
 // Each scenario includes real repository creation and many external Git calls.
 // Give the integration a bounded budget; timeout cancellation still owns every child.
@@ -331,7 +335,7 @@ it('keeps activity responsive while opening in the background and releases cance
   expect(f.commands.length).toBe(beforePoll)
   expect((await f.call<Task>('cancelTask', { id: task.id })).status).toBe('cancelling')
   expect((await f.finished(task.id)).status).toBe('cancelled')
-  await expect(lstat(join(f.home, 'github-workspace/.operation.lock'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(lstat(repoLockPath(join(f.home, 'github-workspace'), f.project.fullName))).rejects.toMatchObject({ code: 'ENOENT' })
   delete f.control.before
   expect((await f.call<Project>('open', { fullName: f.project.fullName })).workspaceId).toBe(f.project.workspaceId)
 })
@@ -558,12 +562,30 @@ it('commits a nested deletion after its parent directory disappears', async () =
   expect((await f.status()).changes).toEqual([])
 })
 
-it('retains unknown locks, rejects modified remotes and symlinked repositories', async () => {
-  const f = await fixture(), lock = join(f.home, 'github-workspace/.operation.lock')
-  await writeFile(lock, 'another owner')
+it('retains unknown locks, recovers exited-PID repo locks, rejects modified remotes and symlinked repositories', async () => {
+  const f = await fixture(), root = join(f.home, 'github-workspace')
+  const legacyLock = join(root, '.operation.lock')
+  await writeFile(legacyLock, 'another owner')
   await expect(f.call('fetch', { fullName: f.project.fullName })).rejects.toMatchObject({ code: 'busy' })
-  expect(await readFile(lock, 'utf8')).toBe('another owner')
-  await rm(lock)
+  expect(await readFile(legacyLock, 'utf8')).toBe('another owner')
+  await rm(legacyLock)
+
+  const repoLock = repoLockPath(root, f.project.fullName)
+  await writeFile(repoLock, 'another owner', { mode: 0o600 })
+  await chmod(repoLock, 0o600)
+  await expect(f.call('fetch', { fullName: f.project.fullName })).rejects.toMatchObject({ code: 'busy' })
+  expect(await readFile(repoLock, 'utf8')).toBe('another owner')
+  await rm(repoLock)
+
+  const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' })
+  const deadPid = child.pid!
+  await new Promise<void>(resolve => child.once('close', () => resolve()))
+  await writeFile(repoLock, `${deadPid}\n`, { mode: 0o600 })
+  await chmod(repoLock, 0o600)
+  expect((await f.call<ProjectStatus>('fetch', { fullName: f.project.fullName })).branch).toBe('main')
+  await expect(lstat(repoLock)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await readdir(join(root, 'locks'))).some(name => name.includes(`.stale-${deadPid}-`))).toBe(true)
+
   await f.git(f.project.path, 'remote', 'set-url', 'origin', 'https://example.invalid/escape.git')
   await expect(f.status()).rejects.toMatchObject({ code: 'wrongRemote' })
   await f.git(f.project.path, 'remote', 'set-url', 'origin', 'https://github.com/demo/project.git')
@@ -571,4 +593,88 @@ it('retains unknown locks, rejects modified remotes and symlinked repositories',
   await rm(join(f.project.path, '.git'), { recursive: true }); await symlink(other, join(f.project.path, '.git'))
   await expect(f.status()).rejects.toMatchObject({ code: 'unsafeDirectory' })
   await expect(f.call('open', { fullName: '../../unsafe' })).rejects.toMatchObject({ code: 'invalidRequest' })
+})
+
+it('runs operations on two different repositories concurrently without blocking each other', async () => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'github-workspace-concurrent-')))
+  resources.defer(() => rm(base, { recursive: true, force: true }))
+  const home = join(base, 'home'), bareA = join(base, 'a.git'), bareB = join(base, 'b.git')
+  const seedA = join(base, 'seed-a'), seedB = join(base, 'seed-b')
+  await mkdir(home); await mkdir(seedA); await mkdir(seedB)
+  const isolation = { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), GNUPGHOME: join(home, '.gnupg'), GH_CONFIG_DIR: join(home, '.gh'), GH_TOKEN: '', GITHUB_TOKEN: '' }
+  const env = { ...commandEnvironment(), ...isolation, GIT_AUTHOR_NAME: 'Fixture', GIT_COMMITTER_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' }
+  async function git(cwd: string, ...args: string[]) {
+    const result = await execute('git', args, { cwd, env })
+    if (result.code !== 0) throw new Error(result.stderr)
+    return result.stdout
+  }
+  for (const [bare, seed, file] of [[bareA, seedA, 'a.txt'], [bareB, seedB, 'b.txt']] as const) {
+    await git(base, 'init', '--bare', '--initial-branch=main', bare)
+    await git(seed, 'init', '--initial-branch=main')
+    await writeFile(join(seed, file), 'initial\n')
+    await git(seed, 'add', '.'); await git(seed, 'commit', '-m', 'Initial'); await git(seed, 'push', bare, 'HEAD:refs/heads/main')
+  }
+
+  let enterFetchA!: () => void, releaseFetchA!: () => void
+  const fetchAEntered = new Promise<void>(resolve => { enterFetchA = resolve })
+  const fetchAReleased = new Promise<void>(resolve => { releaseFetchA = resolve })
+  let blockRepoA = false
+
+  const run: Execute = async (command, args, options) => {
+    if (command === 'gh') {
+      if (args[0] === '--version') return { code: 0, stdout: 'gh version 2.103.3 (fixture)', stderr: '' }
+      const path = args.at(-1)!
+      if (path === '/user') return { code: 0, stdout: JSON.stringify({ id: 7, login: 'fixture' }), stderr: '' }
+      if (path === '/repos/demo/alpha') return { code: 0, stdout: JSON.stringify({ full_name: 'demo/alpha', private: true, permissions: { push: true }, default_branch: 'main' }), stderr: '' }
+      if (path === '/repos/demo/beta') return { code: 0, stdout: JSON.stringify({ full_name: 'demo/beta', private: true, permissions: { push: true }, default_branch: 'main' }), stderr: '' }
+      throw new Error('Unexpected GitHub call: ' + path)
+    }
+    const transport = args.findIndex(arg => ['clone', 'fetch', 'push', 'ls-remote'].includes(arg))
+    if (transport >= 0) {
+      args = [
+        ...args.slice(0, transport),
+        '-c', 'protocol.file.allow=always',
+        '-c', 'url.file://' + bareA + '.insteadOf=https://github.com/demo/alpha.git',
+        '-c', 'url.file://' + bareB + '.insteadOf=https://github.com/demo/beta.git',
+        ...args.slice(transport),
+      ]
+    }
+    if (blockRepoA && args.includes('fetch') && options?.cwd?.endsWith(projectA.path)) {
+      enterFetchA()
+      await fetchAReleased
+    }
+    return execute(command, args, { ...options, env: { ...options?.env, ...isolation } })
+  }
+
+  const registered = new Map<string, string>()
+  const registry = { create: vi.fn(async (path: string) => { const id = registered.get(path) ?? randomUUID(); registered.set(path, id); return { id } }) }
+  const service = await WorkspaceService.create(home, registry, run)
+  resources.defer(() => service.stop())
+  const call = <T>(method: string, payload: unknown = {}) => resources.run(signal => service.request(method, payload, signal)) as Promise<T>
+
+  const projectA = await call<Project>('open', { fullName: 'demo/alpha' })
+  blockRepoA = true
+
+  const fetchA = call<ProjectStatus>('fetch', { fullName: 'demo/alpha' })
+  await fetchAEntered
+
+  // Same repo is locked while fetchA is in flight...
+  await expect(call('status', { fullName: 'demo/alpha' })).rejects.toMatchObject({ code: 'busy' })
+
+  // ...while a different repo opens, previews, commits, and pushes cleanly without waiting on demo/alpha.
+  const projectB = await call<Project>('open', { fullName: 'demo/beta' })
+  await writeFile(join(projectB.path, 'b.txt'), 'updated concurrently\n')
+  const reviewB = await call<Preview>('preview', { fullName: 'demo/beta', paths: ['b.txt'] })
+  const committedB = await call<ProjectStatus>('commit', { id: reviewB.id, message: 'Concurrent beta update' })
+  await call('push', { fullName: 'demo/beta', head: committedB.head })
+  expect(await git(base, '--git-dir=' + bareB, 'show', 'main:b.txt')).toBe('updated concurrently\n')
+
+  releaseFetchA()
+  expect((await fetchA).branch).toBe('main')
+
+  const managed = await service.listManagedRepositories()
+  expect(managed).toEqual([
+    { fullName: 'demo/alpha', localPath: projectA.path, workspaceId: projectA.workspaceId, branch: 'main' },
+    { fullName: 'demo/beta', localPath: projectB.path, workspaceId: projectB.workspaceId, branch: 'main' },
+  ])
 })

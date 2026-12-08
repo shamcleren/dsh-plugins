@@ -1,10 +1,11 @@
-/** Gongfeng OAuth 2.0 PKCE flow and authorized API access. */
+/** Self-hosted GitLab / enterprise Git OAuth 2.0 PKCE flow and authorized API access. */
 
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { GONGFENG_ORIGIN, gongfengOrigin } from './source.ts'
+import { MarketplaceError } from './errors.ts'
+import { gitlabOrigin } from './source.ts'
 import type {
   MarketplaceOAuthStart,
   MarketplaceOAuthStatus,
@@ -31,7 +32,7 @@ const repositorySchema = z.looseObject({
 /** Runtime OAuth settings and credential references. */
 export interface GongfengOAuthConfig {
   readonly baseUrl: string
-  readonly trustedOrigin?: string
+  readonly trustedOrigin: string
   readonly clientId: string
   readonly redirectUri: string
   readonly expiresAt?: number
@@ -67,13 +68,20 @@ interface Flow {
 }
 
 /**
- * Validate a Gongfeng OAuth origin before attaching credentials.
- * @param value Candidate Gongfeng base URL.
+ * Validate a self-hosted GitLab OAuth origin before attaching credentials.
+ * @param value Candidate OAuth base URL.
+ * @param trustedOrigin Explicit Host-configured HTTPS origin.
  * @returns Parsed HTTPS origin without credentials, path, query, or fragment.
  */
-export function validateOAuthBaseUrl(value: string, trustedOrigin = GONGFENG_ORIGIN): URL {
-  const url = new URL(value)
-  if (url.origin + '/' !== gongfengOrigin(trustedOrigin) || url.protocol !== 'https:' || url.username !== '' || url.password !== ''
+export function validateOAuthBaseUrl(value: string, trustedOrigin: string | undefined): URL {
+  if (trustedOrigin === undefined || trustedOrigin.trim() === '') {
+    throw new MarketplaceError('source-untrusted', 'Configure gitlabBaseUrl before using self-hosted GitLab OAuth')
+  }
+  const expected = gitlabOrigin(trustedOrigin)
+  let url: URL
+  try { url = new URL(value) }
+  catch { throw new Error('marketplace OAuth base URL must be an HTTPS origin') }
+  if (url.origin + '/' !== expected || url.protocol !== 'https:' || url.username !== '' || url.password !== ''
     || url.search !== '' || url.hash !== '' || !['', '/'].includes(url.pathname)) {
     throw new Error('marketplace OAuth base URL must be an HTTPS origin')
   }
@@ -135,7 +143,9 @@ export class GongfengOAuthController {
   begin(config: GongfengOAuthConfig): MarketplaceOAuthStart {
     this.lifetime.signal.throwIfAborted()
     const origin = validateOAuthBaseUrl(config.baseUrl, config.trustedOrigin)
-    if (!/^[A-Za-z0-9_-]{8,128}$/.test(config.clientId)) throw new Error('marketplace OAuth client ID is invalid')
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(config.clientId)) {
+      throw new MarketplaceError('oauth-unconfigured', 'Configure oauthClientId for the self-hosted GitLab origin before connecting')
+    }
     this.pruneFlows()
     const id = randomUUID()
     const state = randomBytes(32).toString('base64url')
@@ -227,7 +237,7 @@ export class GongfengOAuthController {
     const url = new URL(`/api/v3/projects/${encodeURIComponent(repository)}`, validateOAuthBaseUrl(config.baseUrl, config.trustedOrigin))
     const response = await this.fetch(config, url)
     const entry = repositorySchema.parse(JSON.parse(await boundedText(response, API_RESPONSE_BYTES)))
-    if (entry.path_with_namespace !== repository) throw new Error('Gongfeng returned a different repository')
+    if (entry.path_with_namespace !== repository) throw new Error('Self-hosted Git server returned a different repository')
     return { id: entry.id, path: entry.path_with_namespace, name: entry.name,
       ...(entry.default_branch == null ? {} : { defaultBranch: entry.default_branch }) }
   }
@@ -286,12 +296,12 @@ export class GongfengOAuthController {
       const retryAfter = response.headers.get('retry-after')?.trim()
       await response.body?.cancel()
       throw new Error(retryAfter === undefined || retryAfter === ''
-        ? 'marketplace Gongfeng API rate limit exceeded; wait before retrying'
-        : `marketplace Gongfeng API rate limit exceeded; retry after ${retryAfter}${/^\d+$/u.test(retryAfter) ? ' seconds' : ''}`)
+        ? 'marketplace Git API rate limit exceeded; wait before retrying'
+        : `marketplace Git API rate limit exceeded; retry after ${retryAfter}${/^\d+$/u.test(retryAfter) ? ' seconds' : ''}`)
     }
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error(`marketplace Gongfeng API failed with ${String(response.status)}`)
+      throw new Error(`marketplace Git API failed with ${String(response.status)}`)
     }
     return response
   }

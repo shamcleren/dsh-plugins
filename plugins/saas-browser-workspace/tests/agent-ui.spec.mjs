@@ -92,7 +92,7 @@ it('shows one query view for existing presentation values while preserving recor
     expect(await page.getByRole('button', { name: /^(表格|列表)$/ }).count()).toBe(0)
     expect(await page.getByRole('heading', { name: '初始化助手', exact: true }).count()).toBe(1)
   }
-  await page.getByRole('button', { name: '查看配置: 初始化助手', exact: true }).click()
+  await page.getByRole('button', { name: '查看详情: 初始化助手', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '已提交' }).waitFor()
   expect(await page.evaluate(() => window.reviewUI.calls.filter(call => call.method === 'select'))).toMatchObject([{
     payload: { observationId: '00000000-0000-4000-8000-000000000002', recordId: 'r0' },
@@ -152,4 +152,32 @@ it('shows the action, proposed parameters and static screenshot before the owner
   expect(await page.evaluate(() => window.reviewUI.calls.filter(call => call.method === 'approve'))).toMatchObject([
     { payload: { approvalId: id } },
   ])
+}, 15_000)
+
+it('manages sites visually without YAML editing and switches active portal in a 400px panel', async () => {
+  await page.getByRole('button', { name: '站点', exact: true }).click()
+  const manager = page.getByRole('region', { name: '站点管理' })
+  await manager.getByRole('heading', { name: '服务市场 · 交互验收' }).waitFor()
+  await manager.getByRole('button', { name: '添加站点', exact: true }).click()
+  await manager.getByLabel('站点名称 *').fill('Jira Ops')
+  await manager.getByLabel('入口地址 (HTTPS) *').fill('https://jira.example.test/issues')
+  await manager.getByLabel('额外只读按钮文案（可选，逗号或换行分隔）').fill('View Issue, Board')
+  await manager.getByLabel('Agent 站点提示（可选，追加到系统提示词）').fill('Filter open P1 issues first.')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await manager.getByRole('button', { name: '保存站点', exact: true }).click()
+  await manager.getByRole('heading', { name: 'Jira Ops', exact: true }).waitFor()
+  expect(await page.evaluate(() => window.reviewUI.calls.find(call => call.method === 'saveSite'))).toMatchObject({
+    payload: {
+      site: {
+        name: 'Jira Ops',
+        url: 'https://jira.example.test/issues',
+        allowedOrigins: ['https://jira.example.test'],
+        readOnlyLabels: ['View Issue', 'Board'],
+        promptHint: 'Filter open P1 issues first.',
+      },
+    },
+  })
+  await manager.getByRole('button', { name: '切换', exact: true }).click()
+  await page.getByRole('heading', { name: 'Jira Ops', exact: true }).waitFor()
+  expect(await page.getByRole('combobox', { name: '切换当前会话站点' }).inputValue()).toBe('jira-ops')
 }, 15_000)

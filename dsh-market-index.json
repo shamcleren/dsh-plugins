@@ -1,0 +1,526 @@
+{
+  "format": 1,
+  "title": {
+    "en": "DSH Workbench Suite",
+    "zh": "DSH 旗舰工作台插件套件"
+  },
+  "description": {
+    "en": "Curated DeepSeek Harness workbench plugins: unified WeChat/WeCom IM, local+AI code security audit, HITL SaaS browser workspace, and GitHub encrypted workspace.",
+    "zh": "DeepSeek Harness 旗舰场景插件套件：统一微信/企微 IM、代码安全审计修复闭环、人机协同 SaaS 浏览器与 GitHub 加密工作区。"
+  },
+  "metadata": {
+    "categories": {
+      "channels": {
+        "title": {
+          "en": "Messaging & Channels",
+          "zh": "消息与渠道"
+        }
+      },
+      "security": {
+        "title": {
+          "en": "Security & Audit",
+          "zh": "安全审计"
+        }
+      },
+      "browser": {
+        "title": {
+          "en": "Browser & SaaS",
+          "zh": "浏览器与 SaaS"
+        }
+      },
+      "workspace": {
+        "title": {
+          "en": "Workspace & Git",
+          "zh": "工作区与代码"
+        }
+      },
+      "productivity": {
+        "title": {
+          "en": "Productivity & Desktop",
+          "zh": "办公与桌面"
+        }
+      }
+    },
+    "labels": {
+      "flagship": {
+        "title": {
+          "en": "Flagship",
+          "zh": "核心旗舰"
+        }
+      },
+      "remote-ready": {
+        "title": {
+          "en": "Remote Ready",
+          "zh": "支持远程部署"
+        }
+      },
+      "macos": {
+        "title": {
+          "en": "macOS",
+          "zh": "macOS"
+        }
+      },
+      "npm": {
+        "title": {
+          "en": "npm Direct",
+          "zh": "npm 直装"
+        }
+      },
+      "experimental": {
+        "title": {
+          "en": "Experimental",
+          "zh": "实验性"
+        }
+      }
+    },
+    "sortKeys": {
+      "recommended": {
+        "title": {
+          "en": "Recommended",
+          "zh": "推荐排序"
+        },
+        "order": "asc"
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "@shamcleren/dsh-im",
+      "title": {
+        "en": "IM Workbench (WeChat & WeCom)",
+        "zh": "IM 工作台（微信与企业微信）"
+      },
+      "description": {
+        "en": "Unified personal WeChat and WeCom AI Bot channels with shared sessions, remote approvals, and cross-platform im_notify delivery.",
+        "zh": "统一管理个人微信与企业微信机器人，支持多会话路由、远程审批、跨平台主动通知与远程主机部署。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/im#readme",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/im"
+      },
+      "metadata": {
+        "category": "channels",
+        "keywords": [
+          "im",
+          "wechat",
+          "wecom",
+          "channel",
+          "bot",
+          "notifications",
+          "remote"
+        ],
+        "labels": [
+          "flagship",
+          "remote-ready"
+        ],
+        "sortKeys": {
+          "recommended": 1
+        }
+      },
+      "versions": [
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shamcleren/dsh-plugins",
+            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "path": "plugins/im"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@shamcleren/dsh-security-scan",
+      "title": {
+        "en": "Code Security Scan",
+        "zh": "代码安全扫描工作台"
+      },
+      "description": {
+        "en": "Local SAST (Semgrep), Gitleaks secrets, OSV dependencies, read-only HTTP baseline, evidence-backed AI audit, repair-rescan loop, and optional IM alerts.",
+        "zh": "免模型 Token 静态规则、密钥与 OSV 依赖扫描、只读运行时基线、证据化 AI 审计、分支修复复扫闭环与可选 IM 推送。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-security-scan#readme",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/security-scan"
+      },
+      "metadata": {
+        "category": "security",
+        "keywords": [
+          "security",
+          "sast",
+          "semgrep",
+          "gitleaks",
+          "osv",
+          "devsecops",
+          "audit",
+          "sarif"
+        ],
+        "labels": [
+          "flagship",
+          "remote-ready",
+          "npm"
+        ],
+        "sortKeys": {
+          "recommended": 2
+        }
+      },
+      "versions": [
+        {
+          "version": "0.19.0",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@shamcleren/dsh-saas-browser-workspace",
+      "title": {
+        "en": "SaaS Browser Workspace",
+        "zh": "SaaS 人机协同浏览器工作台"
+      },
+      "description": {
+        "en": "Multi-site HITL browser agent with live CDP split-pane takeover, per-action approval cards, visual site management, and idempotent execution receipts.",
+        "zh": "支持多站点可视化管理、CDP 实时原页面分屏接管、写操作逐项审批卡与幂等执行收据的企业 SaaS 浏览器代理。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/saas-browser-workspace#readme",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/saas-browser-workspace"
+      },
+      "metadata": {
+        "category": "browser",
+        "keywords": [
+          "browser",
+          "saas",
+          "cdp",
+          "hitl",
+          "approval",
+          "automation",
+          "workspace"
+        ],
+        "labels": [
+          "flagship",
+          "experimental"
+        ],
+        "sortKeys": {
+          "recommended": 3
+        }
+      },
+      "versions": [
+        {
+          "version": "0.7.0",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shamcleren/dsh-plugins",
+            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "path": "plugins/saas-browser-workspace"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@shamcleren/dsh-github-workspace",
+      "title": {
+        "en": "GitHub Workspace",
+        "zh": "GitHub 项目工作区"
+      },
+      "description": {
+        "en": "Auto-managed GitHub CLI, org repository browsing, git-crypt encrypted repo unlocking, diff-preview commits, and per-project auto-sync.",
+        "zh": "自动准备 GitHub CLI、按组织接入仓库、git-crypt 加密解锁、差异预览提交与按项目自动同步。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/github-workspace#readme",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/github-workspace"
+      },
+      "metadata": {
+        "category": "workspace",
+        "keywords": [
+          "github",
+          "git",
+          "git-crypt",
+          "workspace",
+          "sync"
+        ],
+        "labels": [
+          "remote-ready"
+        ],
+        "sortKeys": {
+          "recommended": 4
+        }
+      },
+      "versions": [
+        {
+          "version": "0.4.0",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shamcleren/dsh-plugins",
+            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "path": "plugins/github-workspace"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@shamcleren/dsh-web-search",
+      "title": {
+        "en": "Free Web Search (Exa MCP)",
+        "zh": "免费联网搜索（Exa MCP）"
+      },
+      "description": {
+        "en": "Zero-config public web search and page reading over Exa hosted MCP without an API key, with configurable endpoint and reconnect policy.",
+        "zh": "免 API Key 接入 Exa 托管 MCP 提供联网搜索与正文读取，支持自定义端点与高可用重连策略。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/web-search#readme",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/web-search"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": [
+          "search",
+          "exa",
+          "mcp",
+          "web",
+          "research"
+        ],
+        "labels": [
+          "remote-ready"
+        ],
+        "sortKeys": {
+          "recommended": 5
+        }
+      },
+      "versions": [
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shamcleren/dsh-plugins",
+            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "path": "plugins/web-search"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@shamcleren/dsh-wecom-tools",
+      "title": {
+        "en": "WeCom Office Tools",
+        "zh": "企业微信办公工具"
+      },
+      "description": {
+        "en": "Bundled WeCom Unified Skill for docs, smart sheets, calendars, meetings, todos, drive, email, and team chat summaries.",
+        "zh": "提供企业微信文档、智能表格、日程、会议、待办、微盘与群聊摘要的独立办公 Skill 能力包。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/wecom-tools#readme",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/wecom-tools"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": [
+          "wecom",
+          "office",
+          "docs",
+          "calendar",
+          "skill"
+        ],
+        "labels": [],
+        "sortKeys": {
+          "recommended": 6
+        }
+      },
+      "versions": [
+        {
+          "version": "0.2.13",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shamcleren/dsh-plugins",
+            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "path": "plugins/wecom-tools"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@shamcleren/dsh-plugin-marketplace",
+      "title": {
+        "en": "Git Repository Marketplace",
+        "zh": "Git 仓库签名目录市场"
+      },
+      "description": {
+        "en": "Digest-verified single-source plugin catalog supporting public GitHub repositories and optional self-hosted GitLab OAuth origins.",
+        "zh": "支持 GitHub 公开仓库与可选自建 GitLab OAuth 源的强摘要校验插件目录管理页。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/marketplace#readme",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/marketplace"
+      },
+      "metadata": {
+        "category": "workspace",
+        "keywords": [
+          "marketplace",
+          "catalog",
+          "github",
+          "gitlab",
+          "sha256"
+        ],
+        "labels": [
+          "remote-ready"
+        ],
+        "sortKeys": {
+          "recommended": 7
+        }
+      },
+      "versions": [
+        {
+          "version": "0.5.0",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shamcleren/dsh-plugins",
+            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "path": "plugins/marketplace"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@shamcleren/dsh-pet",
+      "title": {
+        "en": "Desktop Pet",
+        "zh": "macOS 桌面悬浮宠物"
+      },
+      "description": {
+        "en": "macOS floating desktop companion mapping live DSH session states to animations and clickable task cards, with custom pet pack import.",
+        "zh": "将 DSH 会话状态映射为桌面悬浮动画与可跳转任务卡，内置轻量起始宠物并支持导入自定义宠物包。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/dsh-pet",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/dsh-pet"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": [
+          "pet",
+          "macos",
+          "status",
+          "desktop",
+          "companion"
+        ],
+        "labels": [
+          "macos"
+        ],
+        "sortKeys": {
+          "recommended": 8
+        }
+      },
+      "versions": [
+        {
+          "version": "0.3.0",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shamcleren/dsh-plugins",
+            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "path": "plugins/dsh-pet"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@shamcleren/dsh-desktop-share",
+      "title": {
+        "en": "Desktop Share",
+        "zh": "macOS 系统分享导入"
+      },
+      "description": {
+        "en": "Imports macOS Share Extension and WeChat-forwarded files directly into the active DSH conversation draft (requires optional macOS shell).",
+        "zh": "接收 macOS 分享扩展与微信转发文件并加入当前对话草稿（需配合可选 macOS 原生增强壳）。"
+      },
+      "author": "shamcleren",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/desktop-share#readme",
+      "repository": {
+        "url": "https://github.com/shamcleren/dsh-plugins",
+        "directory": "plugins/desktop-share"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": [
+          "macos",
+          "share",
+          "wechat",
+          "draft",
+          "files"
+        ],
+        "labels": [
+          "macos"
+        ],
+        "sortKeys": {
+          "recommended": 9
+        }
+      },
+      "versions": [
+        {
+          "version": "0.1.11",
+          "publishTimestamp": 1796352827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shamcleren/dsh-plugins",
+            "commit": "b1cd6d95555da96f6fe16f0cc9646dd236fde54e",
+            "path": "plugins/desktop-share"
+          },
+          "engines": {
+            "dsh": "0.2.1-rc.5"
+          }
+        }
+      ]
+    }
+  ]
+}

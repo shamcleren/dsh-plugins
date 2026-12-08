@@ -1,16 +1,18 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { Git } from './git.js'
 import { GitHub, repositoryName } from './github.js'
+import { registryLockPath, repoLockPath, withPidLock, withRetryPidLock } from './lock.js'
 import { commandEnvironment, execute, type Execute } from './process.js'
 import { Tasks } from './tasks.js'
 import { EncryptionSupport, encryptionSchema } from './encryption.js'
 import { Tools } from './tools.js'
-import { errorCodes, WorkspaceError, type Activity, type Encryption, type Preview, type Project, type State, type TaskPhase } from './types.js'
+import { errorCodes, WorkspaceError, type Activity, type Encryption, type ManagedGitHubRepoSummary, type Preview, type Project, type State, type TaskPhase } from './types.js'
 
 export interface WorkspaceRegistry { create(path: string, title?: string): Promise<{ id: string }> }
 const autoSyncSchema = z.strictObject({ enabled: z.boolean(), intervalMinutes: z.number().int().min(1).max(60), branch: z.string().min(1), account: z.string().min(1), lastSyncAt: z.number().optional(), error: z.enum(errorCodes).optional() })
@@ -55,6 +57,7 @@ export class WorkspaceService {
   private readonly encryptionFile: string
   private root: string
   private init: Promise<void> | undefined
+  private registryQueue: Promise<void> = Promise.resolve()
   private stopped = false
   private constructor(home: string, private readonly registry: WorkspaceRegistry, private readonly scratch: string, private readonly run: Execute) {
     this.root = join(home, 'github-workspace')
@@ -103,7 +106,7 @@ export class WorkspaceService {
         case 'configureEncryption': {
           const input = schemas.configureEncryption.parse(payload)
           await this.tasks.cancelSync(input.fullName)
-          return this.exclusive(() => this.configureEncryption(input.fullName, input.encryption))
+          return this.withRepoLock(input.fullName, () => this.configureEncryption(input.fullName, input.encryption))
         }
         case 'beginLogin': return this.github.beginLogin()
         case 'cancelLogin': await this.github.cancelLogin(); return null
@@ -112,22 +115,22 @@ export class WorkspaceService {
         case 'activity': return this.activity()
         case 'startOpen': {
           const { fullName } = schemas.startOpen.parse(payload)
-          return this.tasks.start(fullName, 'open', (abort, report) => this.scopes.run(AbortSignal.any([abort, this.lifetime.signal]), () => this.exclusive(() => this.openProject(fullName, report))))
+          return this.tasks.start(fullName, 'open', (abort, report) => this.scopes.run(AbortSignal.any([abort, this.lifetime.signal]), () => this.withRepoLock(fullName, () => this.openProject(fullName, report))))
         }
         case 'cancelTask': return this.tasks.cancel(schemas.cancelTask.parse(payload).id)
         case 'configureSync': {
           const input = schemas.configureSync.parse(payload)
           if (!input.enabled) await this.tasks.cancelSync(input.fullName)
-          return this.exclusive(() => this.configureSync(input.fullName, input.enabled, input.intervalMinutes))
+          return this.withRepoLock(input.fullName, () => this.configureSync(input.fullName, input.enabled, input.intervalMinutes))
         }
         case 'startSync': return this.startSync(schemas.startSync.parse(payload).fullName)
-        case 'open': return this.exclusive(() => this.openProject(schemas.open.parse(payload).fullName))
-        case 'status': return this.git.status(await this.project(schemas.status.parse(payload).fullName))
-        case 'fetch': return this.exclusive(async () => this.git.fetch(await this.project(schemas.fetch.parse(payload).fullName)))
-        case 'pull': return this.exclusive(async () => this.git.pull(await this.project(schemas.pull.parse(payload).fullName)))
-        case 'preview': { const input = schemas.preview.parse(payload); return this.exclusive(() => this.preview(input.fullName, input.paths)) }
-        case 'commit': { const input = schemas.commit.parse(payload); return this.exclusive(() => this.commit(input.id, input.message)) }
-        case 'push': { const input = schemas.push.parse(payload); return this.exclusive(async () => this.git.push(await this.project(input.fullName), input.head)) }
+        case 'open': { const { fullName } = schemas.open.parse(payload); return this.withRepoLock(fullName, () => this.openProject(fullName)) }
+        case 'status': { const { fullName } = schemas.status.parse(payload); return this.withRepoLock(fullName, async () => this.git.status(await this.project(fullName))) }
+        case 'fetch': { const { fullName } = schemas.fetch.parse(payload); return this.withRepoLock(fullName, async () => this.git.fetch(await this.project(fullName))) }
+        case 'pull': { const { fullName } = schemas.pull.parse(payload); return this.withRepoLock(fullName, async () => this.git.pull(await this.project(fullName))) }
+        case 'preview': { const input = schemas.preview.parse(payload); return this.withRepoLock(input.fullName, () => this.preview(input.fullName, input.paths)) }
+        case 'commit': { const input = schemas.commit.parse(payload); return this.commit(input.id, input.message) }
+        case 'push': { const input = schemas.push.parse(payload); return this.withRepoLock(input.fullName, async () => this.git.push(await this.project(input.fullName), input.head)) }
         default: throw new WorkspaceError('invalidRequest')
       }
     })
@@ -179,14 +182,17 @@ export class WorkspaceService {
       await mkdir(join(this.root, 'projects'), { mode: 0o700, recursive: true })
       const projects = await lstat(join(this.root, 'projects'))
       if (!projects.isDirectory() || projects.isSymbolicLink()) throw new WorkspaceError('unsafeDirectory')
+      await mkdir(join(this.root, 'locks'), { mode: 0o700, recursive: true })
+      const locks = await lstat(join(this.root, 'locks'))
+      if (!locks.isDirectory() || locks.isSymbolicLink()) throw new WorkspaceError('unsafeDirectory')
     })().catch(error => { this.init = undefined; throw error })
     await this.init
-    for (const path of [this.root, join(this.root, 'projects')]) {
+    for (const path of [this.root, join(this.root, 'projects'), join(this.root, 'locks')]) {
       const info = await lstat(path)
       if (!info.isDirectory() || info.isSymbolicLink() || await realpath(path) !== path) throw new WorkspaceError('unsafeDirectory')
     }
   }
-  private async writeProjects(projects: Project[]): Promise<void> {
+  private async writeProjectsUnlocked(projects: Project[]): Promise<void> {
     const prior = await this.readStoreFile()
     const retired = prior.projects.filter(project => 'remoteUrl' in project)
     const active = projects.map(({ encryption: _encryption, ...project }) => project)
@@ -196,15 +202,82 @@ export class WorkspaceService {
     finally { await file.close() }
     try { await rename(temporary, join(this.root, 'state.json')) } finally { await rm(temporary, { force: true }) }
   }
-  private async exclusive<T>(work: () => Promise<T>): Promise<T> {
-    await this.ensureRoot()
-    const lockPath = join(this.root, '.operation.lock')
-    let lock
-    try { lock = await open(lockPath, 'wx', 0o600) } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new WorkspaceError('busy')
-      throw error
+  private async assertNoLegacyLock(): Promise<void> {
+    try {
+      await lstat(join(this.root, '.operation.lock'))
+      throw new WorkspaceError('busy')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    try { return await work() } finally { await lock.close(); await rm(lockPath) }
+  }
+  private async withRepoLock<T>(fullName: string, work: () => Promise<T>): Promise<T> {
+    await this.ensureRoot()
+    await this.assertNoLegacyLock()
+    return withPidLock(repoLockPath(this.root, fullName), () => new WorkspaceError('busy'), work)
+  }
+  /** Brief metadata lock for registry/encryption index writes. Always acquired after any repo lock. */
+  private async withRegistryLock<T>(work: () => Promise<T>): Promise<T> {
+    await this.ensureRoot()
+    const previous = this.registryQueue
+    let release!: () => void
+    this.registryQueue = new Promise<void>(resolve => { release = resolve })
+    await previous
+    try {
+      return await withRetryPidLock(
+        registryLockPath(this.root),
+        () => new WorkspaceError('busy'),
+        work,
+        {
+          timeoutMs: 2000,
+          signal: this.lifetime.signal,
+          isBusy: error => error instanceof WorkspaceError && error.code === 'busy',
+        },
+      )
+    } finally {
+      release()
+    }
+  }
+  async listManagedRepositories(): Promise<ManagedGitHubRepoSummary[]> {
+    if (this.stopped) throw new WorkspaceError('stopped')
+    const job = (async (): Promise<ManagedGitHubRepoSummary[]> => {
+      try { await lstat(this.root) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+        throw error
+      }
+      await this.ensureRoot()
+      const { projects } = await this.readStore()
+      return Promise.all(projects.map(async project => {
+        const branch = await this.readBranch(project.path)
+        return {
+          fullName: project.fullName,
+          localPath: project.path,
+          ...(project.workspaceId ? { workspaceId: project.workspaceId } : {}),
+          ...(branch ? { branch } : {}),
+        }
+      }))
+    })()
+    this.jobs.add(job)
+    try { return await job } finally { this.jobs.delete(job) }
+  }
+  private async readBranch(projectPath: string): Promise<string | undefined> {
+    let file
+    try {
+      const dir = await lstat(projectPath)
+      if (!dir.isDirectory() || dir.isSymbolicLink() || await realpath(projectPath) !== projectPath) return undefined
+      const gitDir = await lstat(join(projectPath, '.git'))
+      if (!gitDir.isDirectory() || gitDir.isSymbolicLink()) return undefined
+      file = await open(join(projectPath, '.git', 'HEAD'), constants.O_RDONLY | constants.O_NOFOLLOW)
+      const info = await file.stat()
+      if (!info.isFile() || info.size > 4096) return undefined
+      const head = (await file.readFile('utf8')).trim()
+      if (!head.startsWith('ref: refs/heads/')) return undefined
+      const branch = head.slice('ref: refs/heads/'.length)
+      return branch && !/[\u0000-\u0020]/u.test(branch) ? branch : undefined
+    } catch {
+      return undefined
+    } finally {
+      await file?.close()
+    }
   }
   private async state(): Promise<State> {
     let account = null, ghReady = false, gitReady = false
@@ -224,17 +297,20 @@ export class WorkspaceService {
   private async openProject(fullName: string, report?: (phase: TaskPhase, progress?: number) => void): Promise<Project> {
     report?.('checking')
     const account = await this.github.account(), repo = await this.github.repository(fullName)
-    const projects = (await this.readStore()).projects
-    let project = projects.find(project => project.fullName.toLowerCase() === repo.fullName.toLowerCase())
-    if (!project) {
-      project = { fullName: repo.fullName, path: this.path(repo.fullName), workspaceId: '', account: account.login }
-      const encryption = Object.entries((await this.readEncryption()).repositories).find(([name]) => name.toLowerCase() === repo.fullName.toLowerCase())?.[1]
-      if (encryption) project.encryption = encryption
-      try { await lstat(project.path); throw new WorkspaceError('unsafeDirectory') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-      projects.push(project)
-      // Persist ownership before placing a clone; a failed registration is retryable.
-      await this.writeProjects(projects)
-    }
+    let project = await this.withRegistryLock(async () => {
+      const projects = (await this.readStore()).projects
+      let existing = projects.find(item => item.fullName.toLowerCase() === repo.fullName.toLowerCase())
+      if (!existing) {
+        existing = { fullName: repo.fullName, path: this.path(repo.fullName), workspaceId: '', account: account.login }
+        const encryption = Object.entries((await this.readEncryption()).repositories).find(([name]) => name.toLowerCase() === repo.fullName.toLowerCase())?.[1]
+        if (encryption) existing.encryption = encryption
+        try { await lstat(existing.path); throw new WorkspaceError('unsafeDirectory') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+        projects.push(existing)
+        // Persist ownership before placing a clone; a failed registration is retryable.
+        await this.writeProjectsUnlocked(projects)
+      }
+      return existing
+    })
     try { await lstat(project.path) } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const stage = await mkdtemp(join(this.root, 'clone-'))
@@ -252,8 +328,14 @@ export class WorkspaceService {
     this.scopes.getStore()?.throwIfAborted()
     report?.('registering')
     const workspace = await this.registry.create(project.path, project.fullName)
-    project.workspaceId = workspace.id; project.account = account.login
-    await this.writeProjects(projects)
+    project = await this.withRegistryLock(async () => {
+      const projects = (await this.readStore()).projects
+      const current = projects.find(item => item.fullName.toLowerCase() === project.fullName.toLowerCase())
+      if (!current) throw new WorkspaceError('unsafeDirectory')
+      current.workspaceId = workspace.id; current.account = account.login
+      await this.writeProjectsUnlocked(projects)
+      return current
+    })
     return project
   }
   private async withScratch<T>(work: (path: string) => Promise<T>): Promise<T> {
@@ -273,53 +355,76 @@ export class WorkspaceService {
   private async commit(id: string, message: string): Promise<unknown> {
     const preview = this.previews.get(id)
     if (!preview || preview.expiresAt < Date.now()) throw new WorkspaceError('stalePreview')
-    const project = await this.project(preview.fullName), account = await this.github.account()
-    const result = await this.withScratch(path => this.git.commit(project, preview, message, account, path))
-    this.previews.delete(id)
-    return result
+    return this.withRepoLock(preview.fullName, async () => {
+      const current = this.previews.get(id)
+      if (!current || current.expiresAt < Date.now()) throw new WorkspaceError('stalePreview')
+      const project = await this.project(current.fullName), account = await this.github.account()
+      const result = await this.withScratch(path => this.git.commit(project, current, message, account, path))
+      this.previews.delete(id)
+      return result
+    })
   }
   private async activity(): Promise<Activity> {
     await this.ensureRoot()
     return { projects: (await this.readStore()).projects, tasks: this.tasks.list(), login: this.github.login ? { ...this.github.login } : null, tools: this.tools.state() }
   }
   private async configureEncryption(fullName: string, encryption: Encryption | null): Promise<Project> {
-    const store = await this.readStore()
-    let project = store.projects.find(project => project.fullName.toLowerCase() === fullName.toLowerCase())
-    if (!project) {
+    const existing = (await this.readStore()).projects.find(project => project.fullName.toLowerCase() === fullName.toLowerCase())
+    let created: { fullName: string; path: string; account: string } | undefined
+    if (!existing) {
       const account = await this.github.account(), repo = await this.github.repository(fullName)
-      project = { fullName: repo.fullName, path: this.path(repo.fullName), account: account.login, workspaceId: '' }
-      try { await lstat(project.path); throw new WorkspaceError('unsafeDirectory') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-      store.projects.push(project)
-      await this.writeProjects(store.projects)
+      created = { fullName: repo.fullName, path: this.path(repo.fullName), account: account.login }
+      try { await lstat(created.path); throw new WorkspaceError('unsafeDirectory') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     }
-    const config = await this.readEncryption()
-    for (const name of Object.keys(config.repositories)) if (name.toLowerCase() === fullName.toLowerCase()) delete config.repositories[name]
-    if (encryption) config.repositories[project.fullName] = encryption
-    const temporary = this.encryptionFile + '.' + randomUUID() + '.tmp'
-    const file = await open(temporary, 'wx', 0o600)
-    try { await file.writeFile(JSON.stringify(config, null, 2) + '\n'); await file.sync() } finally { await file.close() }
-    try { await rename(temporary, this.encryptionFile) } finally { await rm(temporary, { force: true }) }
-    if (encryption) project.encryption = encryption; else delete project.encryption
-    if (project.autoSync) project.autoSync = { ...project.autoSync, enabled: false }
-    await this.writeProjects(store.projects)
+    const project = await this.withRegistryLock(async () => {
+      const store = await this.readStore()
+      let target = store.projects.find(item => item.fullName.toLowerCase() === fullName.toLowerCase())
+      if (!target) {
+        if (!created) {
+          const account = await this.github.account(), repo = await this.github.repository(fullName)
+          created = { fullName: repo.fullName, path: this.path(repo.fullName), account: account.login }
+        }
+        try { await lstat(created.path); throw new WorkspaceError('unsafeDirectory') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+        target = { fullName: created.fullName, path: created.path, account: created.account, workspaceId: '' }
+        store.projects.push(target)
+      }
+      const config = await this.readEncryption()
+      for (const name of Object.keys(config.repositories)) if (name.toLowerCase() === fullName.toLowerCase()) delete config.repositories[name]
+      if (encryption) config.repositories[target.fullName] = encryption
+      const temporary = this.encryptionFile + '.' + randomUUID() + '.tmp'
+      const file = await open(temporary, 'wx', 0o600)
+      try { await file.writeFile(JSON.stringify(config, null, 2) + '\n'); await file.sync() } finally { await file.close() }
+      try { await rename(temporary, this.encryptionFile) } finally { await rm(temporary, { force: true }) }
+      if (encryption) target.encryption = encryption; else delete target.encryption
+      if (target.autoSync) target.autoSync = { ...target.autoSync, enabled: false }
+      await this.writeProjectsUnlocked(store.projects)
+      return target
+    })
     for (const [id, preview] of this.previews) if (preview.fullName === project.fullName) this.previews.delete(id)
     return project
   }
   private async configureSync(fullName: string, enabled: boolean, intervalMinutes: number): Promise<Project> {
     const project = await this.project(fullName)
+    let nextAutoSync = project.autoSync
     if (enabled) {
       const state = await this.git.status(project)
       const account = await this.github.account(), repository = await this.github.repository(fullName)
       if (!repository.writable) throw new WorkspaceError('readOnly')
-      project.autoSync = { enabled, intervalMinutes, branch: state.branch, account: account.login, ...(project.autoSync?.lastSyncAt === undefined ? {} : { lastSyncAt: project.autoSync.lastSyncAt }) }
-    } else if (project.autoSync) project.autoSync = { ...project.autoSync, enabled: false }
-    const store = await this.readStore()
-    await this.writeProjects(store.projects.map(item => item.fullName === project.fullName ? project : item))
-    this.nextSync.set(project.fullName, Date.now() + intervalMinutes * 60_000)
-    return project
+      nextAutoSync = { enabled, intervalMinutes, branch: state.branch, account: account.login, ...(project.autoSync?.lastSyncAt === undefined ? {} : { lastSyncAt: project.autoSync.lastSyncAt }) }
+    } else if (project.autoSync) nextAutoSync = { ...project.autoSync, enabled: false }
+    const updated = await this.withRegistryLock(async () => {
+      const store = await this.readStore()
+      const current = store.projects.find(item => item.fullName === project.fullName)
+      if (!current) throw new WorkspaceError('unknownProject')
+      if (nextAutoSync) current.autoSync = nextAutoSync; else delete current.autoSync
+      await this.writeProjectsUnlocked(store.projects)
+      return current
+    })
+    this.nextSync.set(updated.fullName, Date.now() + intervalMinutes * 60_000)
+    return updated
   }
   private startSync(fullName: string) {
-    return this.tasks.start(fullName, 'sync', (abort, report) => this.scopes.run(AbortSignal.any([abort, this.lifetime.signal]), () => this.exclusive(async () => {
+    return this.tasks.start(fullName, 'sync', (abort, report) => this.scopes.run(AbortSignal.any([abort, this.lifetime.signal]), () => this.withRepoLock(fullName, async () => {
       const project = await this.project(fullName)
       if (!project.autoSync?.enabled) throw new WorkspaceError('autoDisabled')
       try {
@@ -347,8 +452,14 @@ export class WorkspaceService {
         if (!this.lifetime.signal.aborted && !abort.aborted && project.autoSync) project.autoSync.error = error instanceof WorkspaceError ? error.code : 'commandFailed'
         throw error
       } finally {
-        const current = await this.readStore()
-        await this.writeProjects(current.projects.map(item => item.fullName === project.fullName ? project : item))
+        await this.withRegistryLock(async () => {
+          const current = await this.readStore()
+          const target = current.projects.find(item => item.fullName === project.fullName)
+          if (target && project.autoSync) {
+            target.autoSync = project.autoSync
+            await this.writeProjectsUnlocked(current.projects)
+          }
+        })
         this.nextSync.set(project.fullName, Date.now() + project.autoSync!.intervalMinutes * 60_000)
       }
     })))
@@ -362,7 +473,7 @@ export class WorkspaceService {
       const config = project.autoSync
       if (!config?.enabled || config.error || !project.workspaceId) continue
       const due = this.nextSync.get(project.fullName) ?? (config.lastSyncAt ? config.lastSyncAt + config.intervalMinutes * 60_000 : now)
-      if (due > now || this.tasks.list().some(task => ['running', 'cancelling'].includes(task.status))) continue
+      if (due > now || this.tasks.list().some(task => task.fullName.toLowerCase() === project.fullName.toLowerCase() && ['running', 'cancelling'].includes(task.status))) continue
       this.nextSync.set(project.fullName, now + config.intervalMinutes * 60_000)
       this.startSync(project.fullName)
       break

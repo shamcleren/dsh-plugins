@@ -10,12 +10,11 @@ export const name = 'trusted-marketplace'
 export const Config = MarketplaceService.Config
 export const inject = ['credentials', 'webServer', 'connection', 'profileContext', 'pluginManager']
 
-/** Mount the service and browser RPC with Host-enforced loopback authorization. */
+/** Mount the service and browser RPC with Host-enforced Connection admission and owner authorization. */
 export async function apply(ctx: Context, config: Config | Volatile<Config>): Promise<void> {
   // Keep the Profile's volatile reference; re-validating in a child plugin would
   // create a different configuration owner from the editable Host entry.
   const service = new MarketplaceService(ctx, config)
-  if (ctx.webServer.host !== '127.0.0.1') throw new Error('Plugin management requires a loopback Web server')
   registerHostRpc(ctx, '/trusted-marketplace',
     createMarketplaceRpcHandler(service, error => { ctx.logger('trusted-marketplace').error(error) }))
 }

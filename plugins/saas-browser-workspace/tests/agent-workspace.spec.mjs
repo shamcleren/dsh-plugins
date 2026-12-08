@@ -17,6 +17,8 @@ it('accepts a restarted workspace instead of permanently displaying the old high
 
 it('rejects invalid model parameters without failing or replacing the last workspace state', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'saas-agent-state-')), siteFile = join(directory, 'site.json')
+  const previousDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = join(directory, 'dsh-home')
   const tools = new Map(), disposers = [], service = { read: vi.fn(), sessionState: () => undefined }
   const ctx = { on: () => () => {}, agents: { get: () => undefined }, get: () => service, effect: fn => { disposers.push(fn()) }, tools: { register: tool => tools.set(tool.name, tool) },
     webServer: { register: () => () => {} }, systemPrompt: { section: () => {} } }
@@ -32,6 +34,7 @@ it('rejects invalid model parameters without failing or replacing the last works
     expect(service.read).not.toHaveBeenCalled()
   } finally {
     for (const dispose of disposers.reverse()) if (typeof dispose === 'function') await dispose()
+    if (previousDshHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previousDshHome
     await rm(directory, { recursive: true, force: true })
   }
 })

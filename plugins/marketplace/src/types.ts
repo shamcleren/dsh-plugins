@@ -38,12 +38,15 @@ export interface InstalledMarketplacePlugin {
 /** Safe source and credential state for the Marketplace page. */
 export interface MarketplaceState {
   readonly baseUrl: string
+  readonly gitlabBaseUrl?: string
+  /** Legacy alias for gitlabBaseUrl retained for backwards compatibility. */
   readonly gongfengBaseUrl?: string
   readonly repository: string
   readonly ref: string
   readonly repositoryUrl: string
   readonly host: 'gongfeng' | 'github'
   readonly oauthConfigured: boolean
+  readonly oauthClientConfigured?: boolean
   readonly nativeRestartAvailable: boolean
   readonly installed: readonly InstalledMarketplacePlugin[]
 }
@@ -68,7 +71,7 @@ export type MarketplaceOAuthStatus =
   | { readonly status: 'complete' }
   | { readonly status: 'failed'; readonly message: string }
 
-/** One Gongfeng repository visible to the authorized user. */
+/** One self-hosted GitLab / enterprise Git repository visible to the authorized user. */
 export interface MarketplaceRepository {
   readonly id: number
   readonly path: string

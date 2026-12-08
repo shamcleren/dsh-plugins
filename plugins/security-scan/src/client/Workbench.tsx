@@ -2,7 +2,7 @@ import { ReportFollowUp } from './ReportFollowUp.js'
 import { ModelPicker } from './ModelPicker.js'
 import { Suppressions } from './Suppressions.js'
 import { useCallback, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
-import { newTask, type TaskConfig, type Task, type Run, type ScanSettings, type UiRemote, type UiState, type ReportItem } from '../ui-contract.js'
+import { newTask, type IntegrationsState, type TaskConfig, type Task, type Run, type ScanSettings, type UiRemote, type UiState, type ReportItem } from '../ui-contract.js'
 import { formatAgentUsage } from '../agent-contract.js'
 import { errorKey, enginePhaseKey, engineErrorKey, agentReasonKey, type LocaleKey } from './locales.js'
 import { css } from './styles.js'
@@ -29,6 +29,7 @@ export function Workbench({ remote, t, close, openSession, requestedReport, embe
   const [runSearch, setRunSearch] = useState('')
   const [tab, setTab] = useState<'tasks' | 'runs' | 'reports' | 'settings'>(draft?.tab ?? 'tasks')
   const [state, setState] = useState<UiState>()
+  const [integrations, setIntegrations] = useState<IntegrationsState>()
   const [editor, setEditor] = useState<Editor | undefined>(draft?.editor)
   const [settings, setSettings] = useState<ScanSettings | undefined>(draft?.settings)
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
@@ -81,6 +82,13 @@ export function Workbench({ remote, t, close, openSession, requestedReport, embe
     window.addEventListener('message', receive)
     return () => { disposed = true; window.removeEventListener('message', receive) }
   }, [report, remote])
+  const editorOpen = Boolean(editor)
+  useEffect(() => {
+    if (!editorOpen) return
+    let disposed = false
+    void remote.listIntegrations().then(next => { if (!disposed) setIntegrations(next) }).catch(() => { if (!disposed) setIntegrations(undefined) })
+    return () => { disposed = true }
+  }, [editorOpen, remote])
   useEffect(() => {
     if (!requestedReport) return
     let disposed = false
@@ -140,6 +148,11 @@ export function Workbench({ remote, t, close, openSession, requestedReport, embe
       <Field label={t('kind')}><select value={config.kind} onChange={event => setEditor(current => current ? { ...current, config: { ...current.config, kind: event.target.value as TaskConfig['kind'], target: '', ref: '', scope: 'full', baseline: 'previous', base: '', autoScan: false } } : current)}><option value="local">{t('local')}</option><option value="remote">{t('remote')}</option></select></Field>
       <Field label={t('scope')}><select value={config.scope} onChange={event => scopeChange(event.target.value as TaskConfig['scope'])}><option value="full">{t('full')}</option><option value="diff">{t('diff')}</option>{config.kind === 'local' ? <option value="staged">{t('staged')}</option> : null}</select></Field>
       <Field label={t('target')} hint={t(config.kind === 'local' ? 'localHint' : 'remoteHint')} wide><input required value={config.target} onChange={event => change('target', event.target.value)} placeholder={config.kind === 'local' ? '/path/to/project' : 'https://git.example.com/team/project.git'} /></Field>
+      {config.kind === 'local' && integrations?.githubWorkspace.available && integrations.githubWorkspace.repositories.length > 0 ? <div className="span integration-picker">
+        <span className="integration-label">{t('githubWorkspaceRepos')}</span>
+        <span className="muted">{t('githubWorkspaceReposHint')}</span>
+        <div className="quick-select">{integrations.githubWorkspace.repositories.map(repo => <button key={repo.localPath} type="button" aria-pressed={config.target === repo.localPath} title={repo.localPath} onClick={() => setEditor(current => current ? { ...current, config: { ...current.config, kind: 'local', target: repo.localPath, name: current.config.name.trim() ? current.config.name : repo.fullName.slice(0, 100) } } : current)}>{repo.fullName}{repo.branch ? ' (' + repo.branch + ')' : ''}</button>)}</div>
+      </div> : null}
       <h3 className="section-title span">{t('policySection')}</h3>{config.scope !== 'staged' ? <Field label={t('ref')} hint={t('refHint')} wide><input value={config.ref} onChange={event => { change('ref', event.target.value); if (event.target.value) change('autoScan', false) }} /></Field> : <p className="muted span">{t('stagedHint')}</p>}
       {config.scope !== 'staged' ? <><Field label={t('baseline')}><select aria-label={t('baseline')} value={config.baseline} onChange={event => change('baseline', event.target.value as TaskConfig['baseline'])} disabled={config.scope === 'diff'}><option value="previous">{t('previousBaseline')}</option><option value="git">{t('git')}</option><option value="none">{t('none')}</option></select></Field>
         {config.baseline === 'git' ? <Field label={t('base')} hint={t('baseHint')}><input required value={config.base} onChange={event => change('base', event.target.value)} placeholder="origin/main" /></Field> : null}
@@ -157,13 +170,37 @@ export function Workbench({ remote, t, close, openSession, requestedReport, embe
     </div><h3 className="section-title">{t('automationSection')}</h3><div className="grid">
       <Field label={t('repairDelivery')} hint={t('deliveryPreferenceHint')}><select value={config.repairMode} onChange={event => change('repairMode', event.target.value as TaskConfig['repairMode'])}><option value="pr">{t('deliveryPr')}</option><option value="local">{t('deliveryLocal')}</option></select></Field>
       <div>{config.kind === 'local' && config.scope !== 'staged' && !config.ref ? <Check label={t('autoScan')} hint={t('autoHint')} value={config.autoScan} onChange={value => change('autoScan', value)} /> : null}
-      <Check label={t('syncSession')} hint={t('syncSessionHint')} value={config.syncSession} onChange={value => change('syncSession', value)} /></div></div><div className="form-footer"><button className="primary" type="button" onClick={() => { void save(true) }}>{t('saveRun')}</button><button type="submit">{t('save')}</button><button type="button" onClick={leaveEditor}>{t('cancel')}</button></div>
+      <Check label={t('syncSession')} hint={t('syncSessionHint')} value={config.syncSession} onChange={value => change('syncSession', value)} /></div>
+      {integrations?.imNotify.available || config.notifyIm?.enabled ? <section className={'check-card span' + (config.notifyIm?.enabled ? ' on' : '')}>
+        <Check label={t('imNotifyEnable')} hint={t('imNotifyHint')} value={Boolean(config.notifyIm?.enabled)} onChange={enabled => change('notifyIm', enabled ? { enabled: true, ...(config.notifyIm?.targetId ? { targetId: config.notifyIm.targetId } : {}), minSeverity: config.notifyIm?.minSeverity ?? 'all' } : { ...(config.notifyIm ?? {}), enabled: false })} />
+        {!integrations?.imNotify.available && config.notifyIm?.enabled ? <p className="muted">{t('imNotifyUnavailable')}</p> : null}
+        {config.notifyIm?.enabled ? <div className="grid im-notify-fields">
+          <Field label={t('imNotifyTarget')} hint={t(integrations?.imNotify.available && !integrations.imNotify.targets.length ? 'imNotifyNoTargets' : 'imNotifyTargetHint')}>
+            <select value={config.notifyIm.targetId ?? ''} onChange={event => {
+              const targetId = event.target.value || undefined
+              change('notifyIm', { enabled: true, minSeverity: config.notifyIm?.minSeverity ?? 'all', ...(targetId ? { targetId } : {}) })
+            }}>
+              <option value="">{t('imNotifyDefaultTarget')}</option>
+              {(integrations?.imNotify.targets ?? []).map(target => <option key={target.id} value={target.id}>{target.label} ({target.platform})</option>)}
+              {config.notifyIm.targetId && !(integrations?.imNotify.targets ?? []).some(target => target.id === config.notifyIm?.targetId) ? <option value={config.notifyIm.targetId}>{config.notifyIm.targetId} · {t('imNotifySavedTarget')}</option> : null}
+            </select>
+          </Field>
+          <Field label={t('imNotifySeverity')} hint={t('imNotifySeverityHint')}>
+            <select value={config.notifyIm.minSeverity ?? 'all'} onChange={event => change('notifyIm', { enabled: true, ...(config.notifyIm?.targetId ? { targetId: config.notifyIm.targetId } : {}), minSeverity: event.target.value as NonNullable<TaskConfig['notifyIm']>['minSeverity'] })}>
+              <option value="all">{t('imNotifySeverityAll')}</option>
+              <option value="medium">{t('imNotifySeverityMedium')}</option>
+              <option value="high">{t('imNotifySeverityHigh')}</option>
+              <option value="critical">{t('imNotifySeverityCritical')}</option>
+            </select>
+          </Field>
+        </div> : null}
+      </section> : null}</div><div className="form-footer"><button className="primary" type="button" onClick={() => { void save(true) }}>{t('saveRun')}</button><button type="submit">{t('save')}</button><button type="button" onClick={leaveEditor}>{t('cancel')}</button></div>
     </fieldset></form>
   const renderTasks = () => <><div className="toolbar"><div className="grow"><h2>{t('tasks')}</h2><p className="muted">{t('taskIntro')}</p></div><input className="search" aria-label={t('taskSearch')} placeholder={t('taskSearch')} value={taskSearch} onChange={event => setTaskSearch(event.target.value)} /><button className="primary" disabled={busy} onClick={() => editTask({ config: newTask() })}>＋ {t('newTask')}</button></div>
     {!state?.tasks.length ? <div className="empty"><h3>{t('emptyTasks')}</h3><p className="muted">{t('emptyTasksHint')}</p><button className="primary" onClick={() => editTask({ config: newTask() })}>＋ {t('newTask')}</button></div> : <div className="cards">{state.tasks.filter(task => (task.config.name + ' ' + task.config.target).toLowerCase().includes(taskSearch.toLowerCase())).map(task => {
       const running = state.runs.find(run => run.taskId === task.id && isActive(run)), latest = state.runs.find(run => run.taskId === task.id)
       return <article className="card" key={task.id}><div className="card-head"><div className="grow"><h3>{task.config.name}</h3><p className="muted">{task.config.target}</p></div>{latest ? <span className={'tag ' + latest.status}>{t(latest.status)}</span> : null}</div>
-        <div className="tags">{task.origin === 'conversation' ? <span className="tag">{t('conversationTrigger')}</span> : null}{task.config.agent.enabled ? <span className="tag ai">Agentic AI</span> : null}<span className="tag">{t(task.config.kind)}</span><span className="tag">{t(task.config.scope)}</span><span className="tag">{t(task.config.engine)}</span><span className="tag">{task.config.baseline === 'none' ? t('noBaseline') : task.config.baseline === 'previous' ? t('previousBaseline') : task.config.base}</span>{task.config.autoScan ? <span className="tag">{t('autoLabel')}</span> : null}{task.config.dynamicUrl ? <span className="tag runtime">{t('dynamic')}</span> : null}</div>
+        <div className="tags">{task.origin === 'conversation' ? <span className="tag">{t('conversationTrigger')}</span> : null}{task.config.agent.enabled ? <span className="tag ai">Agentic AI</span> : null}<span className="tag">{t(task.config.kind)}</span><span className="tag">{t(task.config.scope)}</span><span className="tag">{t(task.config.engine)}</span><span className="tag">{task.config.baseline === 'none' ? t('noBaseline') : task.config.baseline === 'previous' ? t('previousBaseline') : task.config.base}</span>{task.config.autoScan ? <span className="tag">{t('autoLabel')}</span> : null}{task.config.notifyIm?.enabled ? <span className="tag">{t('imNotifyTag')}</span> : null}{task.config.dynamicUrl ? <span className="tag runtime">{t('dynamic')}</span> : null}</div>
         {latest ? <div className="run-summary"><span className="muted">{t('lastRun')} · {date(latest.createdAt)}</span>{latest.findings !== undefined ? <span className="chip">{latest.findings} {t('countSuffix')}</span> : null}{latest.resultSummary ? <><span className="chip confirmed">{t('resultConfirmed')} {latest.resultSummary.confirmed}</span><span className="chip pending">{t('resultPending')} {latest.resultSummary.pending}</span><span className="chip">{t('resultDismissed')} {latest.resultSummary.dismissed}</span>{latest.resultSummary.added !== undefined ? <span className={'chip' + (latest.resultSummary.added ? ' pending' : '')}>{t('resultAdded')} {latest.resultSummary.added}</span> : null}</> : null}{latest.coverage === 'partial' ? <span className="chip pending">{t('coverageGap')}</span> : null}</div> : <p className="muted">{t('neverRun')}</p>}
         <div className="actions"><button className="primary" disabled={busy || !!running} onClick={() => { void action(async () => { await remote.run(task.id, task.revision); showRuns(); setNotice(t('scanQueued')) }) }}>{t('run')}</button>
           <button disabled={busy} onClick={() => editTask({ id: task.id, revision: task.revision, config: structuredClone(task.config) })}>{t('edit')}</button>

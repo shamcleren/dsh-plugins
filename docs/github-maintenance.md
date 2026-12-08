@@ -22,8 +22,11 @@ pnpm test
 
 ```sh
 node scripts/release-plugin.mjs im [--github-release=shamcleren/dsh-plugins@plugins-2026-11]
-node --test scripts/tests/catalog-compatibility.test.mjs
+pnpm run market-index
+node --test scripts/tests/catalog-compatibility.test.mjs scripts/tests/market-index.test.mjs
 ```
+
+`pnpm run market-index` 从 `marketplace.json` 和各插件清单生成经 `@deepseek-ai/dsh-plugin-market-index` Format 1 校验的 [dsh-market-index.json](../dsh-market-index.json)，供官方 DSH 插件发现页直连；`pnpm run market-index -- --check` 用于 CI 校验同步状态。
 
 如需将发布包迁移至 GitHub Releases 分发（避免二进制 `.tgz` 持续增大 Git 历史，详见 [发布包分发决策](decisions/release-artifact-distribution.md)），可先使用只读演练检查上传计划，再显式执行上传与目录切换：
 

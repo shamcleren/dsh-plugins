@@ -12,16 +12,18 @@ DSH `0.2.1-rc.5` 的侧栏提供官方「插件」页面，可管理插件安装
 
 | 操作 | 命令 |
 | --- | --- |
+| 一键装配场景组合（支持 `--dry-run` 预览） | `dhp mode apply devsecops-workbench` |
 | 首次安装并加入远端市场 | `make init MARKETPLACE=1` |
 | 已有 DSH，补装远端市场 | `dhp plugin install marketplace` |
-| 安装或更新IM 插件发布包 | `dhp plugin install im` |
+| 安装或更新 IM 工作台发布包 | `dhp plugin install im` |
 | 安装免费联网搜索 | `dhp plugin install web-search` |
 | 安装 GitHub 项目工作区 | `dhp plugin install github-workspace` |
-| 构建并安装IM 插件源码 | `dhp plugin install im --source` |
+| 构建并安装 IM 插件源码 | `dhp plugin install im --source` |
 | 更新所有已安装的本仓库插件 | `dhp plugin update --all` |
 | 查看本仓库插件、安装状态和版本 | `dhp plugin list` |
-| 卸载IM 插件 | `dhp plugin remove im` |
-| 执行插件提供的 CLI | `dhp plugin exec security-scan -- --help` |
+| 卸载 IM 插件 | `dhp plugin remove im` |
+| 执行插件提供的 CLI（保持调用者当前工作目录） | `dhp plugin exec security-scan -- --help` |
+| 清理过期 profile 备份与失效锁备份 | `dhp gc --keep 3` |
 
 插件名使用 catalog 的 `id` 或完整包名；`marketplace` 是 `trusted-marketplace` 的简写。当前其他短名有 `im`、`wecom-tools`、`security-scan`、`desktop-share`、`dsh-pet`、`web-search` 和 `github-workspace`。`wechat` 与 `wecom-aibot` 是安装 `im` 的兼容别名；已有旧包时走整体更新事务。卸载旧包名只卸载对应旧包。其他不支持的名称会列出可用选项，不会当作任意安装路径执行。
 
@@ -45,7 +47,7 @@ macOS 客户端已经运行时，`dhp restart` 通过 App 内的 `DeepSeekHarnes
 
 重启会结束当前 AI 回合，不会自动继续未完成的任务。客户端恢复后可以在原会话中继续。Web 模式（包括 `--web` 或从 App 切换为 Web）仍使用停止再启动的流程，应从外部终端执行重启。
 
-普通配置修改不一定需要重启：`cordis.patch.yml` 是否热加载由 profile 的 `dsh.profile.patchReload` 控制，`live` 为热加载，`startup` 为下次启动生效；当前锁定运行时在该字段缺省时按 `live` 处理。热加载不等于重新读取依赖清单或重新加载已安装的包代码。插件设置还应遵循对应插件的生效规则，例如 AIDEV 的连接、凭据或策略设置会明确提示重启 Host。不要仅因修改了 MCP 配置就推断必须重启整个客户端。
+普通配置修改不一定需要重启：`cordis.patch.yml` 是否热加载由 profile 的 `dsh.profile.patchReload` 控制，`live` 为热加载，`startup` 为下次启动生效；当前锁定运行时在该字段缺省时按 `live` 处理。热加载不等于重新读取依赖清单或重新加载已安装的包代码。插件设置还应遵循对应插件的生效规则，例如涉及凭据、连接或策略边界的设置会明确提示是否需要重启 Host。不要仅因修改了 MCP 配置就推断必须重启整个客户端。
 
 ## 查看本地列表
 
@@ -53,11 +55,12 @@ macOS 客户端已经运行时，`dhp restart` 通过 App 内的 `DeepSeekHarnes
 
 列表从目标 Web profile 读取实际安装状态，不联网、不修改配置，查看时无需退出 DSH。尚未创建 profile 时全部显示“未安装”；如果 profile 已声明依赖但缺少对应安装包，则显示“安装不完整”。已安装表示包存在，不代表插件已启用或运行正常。本地发布版本来自当前仓库的 `marketplace.json`，拉取仓库后才能看到新发布版本。
 
-## 通过 Remote Market 管理
+## 通过 Git 仓库市场或官方发现索引管理
 
-安装 Git 仓库市场后，启动 DSH，打开“设置 → 插件 → Git 仓库市场 → 来源设置”，填写 `https://gitlab.example.com/...` 或 `https://github.com/owner/repo`。工蜂地址点击“OAuth 登录并连接”；GitHub 公开仓库点击“保存来源”，不需要授权。连接后自动读取该仓库的默认分支和插件目录，随后可搜索、安装和更新。
+1. **官方 DSH 插件发现索引（推荐，零克隆）**：本仓库同时发布符合 `@deepseek-ai/dsh-plugin-market-index` Format 1 规范的 [dsh-market-index.json](../dsh-market-index.json)。在官方 DSH（Web 或 Desktop）启用插件发现功能后，可直接添加 `https://raw.githubusercontent.com/shamcleren/dsh-plugins/main/dsh-market-index.json` 浏览并安装。
+2. **Git 仓库签名目录插件 (`marketplace`)**：安装后启动 DSH，打开 **插件 → 已安装 → Git 仓库市场 → 来源设置**，默认指向公开 GitHub 仓库 `https://github.com/shamcleren/dsh-plugins`（点击 **保存来源** 即可，无需授权）。如需连接企业自建 GitLab 源，须在插件配置中显式提供可信 HTTPS 来源 `gitlabBaseUrl`（兼容旧键 `gongfengBaseUrl`）及对应 OAuth 应用的 `oauthClientId`，再通过 OAuth 2.0 PKCE 授权连接（回调端口 `3080`）。
 
-工蜂 OAuth 使用默认端口 `3080`。它只把令牌发给 `gitlab.example.com`，不会发给 GitHub。不需要 Token、Application ID、分支配置或 `gongfeng` CLI。已授权时可以直接保存另一个工蜂仓库；授权失效可点“重新授权”。GitHub 私有仓库不会读取。旧版 Private Token 不再作为登录凭据。来源授权只负责读取远端目录和包，插件自己的账号、模型和机器人设置独立管理。本地安装不需要安装或授权这个市场。
+OAuth 令牌仅发送给显式配置的自建 GitLab 来源，绝不发送给 GitHub；GitHub 私有仓库不会读取。来源授权只负责读取远端目录和发布包，插件自身的账号、模型和机器人设置独立管理。本地 CLI 安装 (`dhp plugin install`) 不需要安装或授权市场插件。
 
 ## 安装本地发布包
 

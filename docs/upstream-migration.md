@@ -26,4 +26,4 @@ Channel-owned approvals use the upstream waterfall and canonical approval audit 
 
 ## Release verification
 
-Run `pnpm typecheck`, `pnpm test`, and `pnpm build`; install the resulting tarballs with `--ignore-scripts` into an isolated official Web profile. Check settings navigation, plugin cards, Marketplace installed state, and browser diagnostics. Live QR login, WeCom callbacks, AIDEV resources, and private Gongfeng downloads require the corresponding authorized accounts and are not implied by keyless tests.
+Run `pnpm typecheck`, `pnpm test`, and `pnpm build`; install the resulting tarballs with `--ignore-scripts` into an isolated official Web profile. Check settings navigation, plugin cards, Marketplace installed state, and browser diagnostics. Live QR login, WeCom callbacks, and private GitLab OAuth downloads require the corresponding authorized accounts and are not implied by keyless tests.

@@ -1,6 +1,7 @@
 /** Export plugins/security-scan as a standalone, buildable public repository checkout. */
 import { spawnSync } from 'node:child_process'
-import { copyFile, lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { releaseArtifact } from './plugins.mjs'
@@ -79,19 +80,29 @@ export async function collectFiles(source = sourceRoot, { allowMissingLock = fal
   const catalog = JSON.parse(await readFile(join(source, 'marketplace.json'), 'utf8'))
   const entry = catalog.plugins.find(entry => entry.id === 'security-scan')
   if (!entry || entry.sourceDigest !== await pluginSourceDigest(plugin, source, entry.sourceLock)) throw new Error('Prepare a fresh catalog release before exporting')
-  await releaseArtifact(source, entry)
-  const archive = join(source, entry.artifact.path)
+  const artifactBytes = await releaseArtifact(source, entry)
+  let archive = entry.artifact?.path ? join(source, entry.artifact.path) : undefined
+  let tempDir
+  if (!archive) {
+    tempDir = await mkdtemp(join(tmpdir(), 'dsh-export-sec-'))
+    archive = join(tempDir, 'security-scan.tgz')
+    await writeFile(archive, artifactBytes)
+  }
   const tar = args => {
     const result = spawnSync('tar', args, { maxBuffer: 16 * 1024 * 1024 })
     if (result.status !== 0) throw new Error('Could not read verified release archive')
     return result.stdout
   }
-  const names = tar(['-tf', archive]).toString('utf8').trim().split('\n')
-  for (const required of REQUIRED_LIB) if (!names.includes('package/' + required)) throw new Error('Build the plugin before exporting; missing ' + required)
-  // Distribution consumes the exact catalog build, independent of local lib/ leftovers.
-  for (const name of names.filter(name => name.startsWith('package/lib/') && !name.endsWith('/'))) {
-    if (name.includes('\\') || name.split('/').includes('..')) throw new Error('Unsafe release path')
-    files.set(name.slice('package/'.length), tar(['-xOf', archive, name]))
+  try {
+    const names = tar(['-tf', archive]).toString('utf8').trim().split('\n')
+    for (const required of REQUIRED_LIB) if (!names.includes('package/' + required)) throw new Error('Build the plugin before exporting; missing ' + required)
+    // Distribution consumes the exact catalog build, independent of local lib/ leftovers.
+    for (const name of names.filter(name => name.startsWith('package/lib/') && !name.endsWith('/'))) {
+      if (name.includes('\\') || name.split('/').includes('..')) throw new Error('Unsafe release path')
+      files.set(name.slice('package/'.length), tar(['-xOf', archive, name]))
+    }
+  } finally {
+    if (tempDir) await rm(tempDir, { recursive: true, force: true })
   }
   for (const [from, to] of TEMPLATES) {
     if (!await regularFile(join(plugin, from))) {

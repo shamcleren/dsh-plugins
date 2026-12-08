@@ -146,3 +146,34 @@ it.each(['image', 'video', 'file'] as const)('matches Tencent outbound %s key an
     expect(fetch).toHaveBeenCalledTimes(3)
   } finally { await account.stop(); await store.drain(); await rm(directory, { recursive: true, force: true }) }
 })
+
+it('uses rotated bot tokens resolved from ctx.credentials via WeChatAccountStore', async () => {
+  const { wechatTokenCredentialRef } = await import('../../src/adapters/wechat/storage.js')
+  const values = new Map<string, string>()
+  const credentials = {
+    async resolve(ref: unknown) {
+      const value = values.get(String(ref))
+      return value === undefined ? undefined : { value }
+    },
+    async set(ref: unknown, value: string) { values.set(String(ref), value) },
+    async describe() { return { writable: true } },
+  }
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ ret: 0 }))
+  vi.stubGlobal('fetch', fetch)
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-im-cred-rotate-'))
+  const store = await WeChatAccountStore.open(directory, credentials)
+  const initial = { accountId: 'acct-cred', token: 'token-v1', baseUrl: 'https://ilink.example.test' }
+  await store.saveAccount(initial)
+  const account = new WeChatAccount(initial, store,
+    { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), success: vi.fn() } as never, 1024, async () => undefined)
+  try {
+    values.set(wechatTokenCredentialRef('acct-cred'), 'token-v2')
+    await account.sendText('peer-1', 'hello rotated', 'ctx-1')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect((fetch.mock.calls[0]?.[1]?.headers as Record<string, string>)?.Authorization).toBe('Bearer token-v2')
+  } finally {
+    await account.stop()
+    await store.drain()
+    await rm(directory, { recursive: true, force: true })
+  }
+})

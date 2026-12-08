@@ -139,6 +139,13 @@ export const zh = {
   suppressionsTitle: '已排除的问题', suppressionsHint: '这些问题在后续扫描中自动标记为已排除，不计入失败阈值，也不交给 AI 复核。恢复后，下一次扫描会重新显示。CLI 和 Git hook 使用同一份列表。',
   suppressionsEmpty: '还没有排除记录。在报告的“接下来，处理扫描结果”中选中问题后点击“标记为误报”。', suppressionRestore: '恢复', suppressionRestored: '已恢复，下次扫描会重新显示该问题。', suppressionSearch: '搜索仓库、文件或原因',
   suppressionLimit: '排除记录已达 5000 条上限，请先恢复不再需要的记录。', suppressionsUnavailable: '排除记录无法读取或正被其他进程写入，请稍后重试并检查 suppressions.json 的权限。', suppressionNotFound: '这条排除记录已不存在，列表已刷新。',
+  githubWorkspaceRepos: 'GitHub Workspace 已克隆仓库', githubWorkspaceReposHint: '点击即可快速填入本地目录与任务名称。',
+  imNotifyEnable: '扫描完成后发送 IM 通知', imNotifyHint: '仅推送任务名、状态、各级别计数、新增数和报告 ID，不包含源码片段或密钥内容。',
+  imNotifyTarget: '通知目标', imNotifyTargetHint: '来自已安装的 IM 插件；留空则使用默认目标。', imNotifyDefaultTarget: '默认目标（自动选择）', imNotifySavedTarget: '已保存（当前未列出）',
+  imNotifyNoTargets: 'IM 插件尚未配置具体目标；保存后会使用默认目标。', imNotifyUnavailable: 'IM 通知服务当前未启用，扫描完成后将跳过推送。',
+  imNotifySeverity: '触发通知的最低风险级别', imNotifySeverityHint: '扫描失败时始终发送通知。',
+  imNotifySeverityAll: '全部扫描结果（含无问题与失败）', imNotifySeverityMedium: '中危及以上（或失败）', imNotifySeverityHigh: '高危及以上（或失败）', imNotifySeverityCritical: '仅严重（或失败）',
+  imNotifyTag: 'IM 通知',
 } as const
 export type LocaleKey = keyof typeof zh
 export const en: Record<LocaleKey, string> = {
@@ -279,6 +286,13 @@ export const en: Record<LocaleKey, string> = {
   suppressionsTitle: 'Excluded findings', suppressionsHint: 'Later scans mark these as dismissed, skip them in failure thresholds and AI review. Restore one to see it again in the next scan. The CLI and Git hooks use the same list.',
   suppressionsEmpty: 'No exclusions yet. In a report, select findings under "Act on scan results" and choose "Mark as false positive".', suppressionRestore: 'Restore', suppressionRestored: 'Restored. The next scan will show this finding again.', suppressionSearch: 'Search repository, file or reason',
   suppressionLimit: 'The exclusion list reached its 5000-item limit. Restore entries you no longer need first.', suppressionsUnavailable: 'The exclusion list is unreadable or being written by another process. Retry later and check permissions on suppressions.json.', suppressionNotFound: 'This exclusion no longer exists; the list was refreshed.',
+  githubWorkspaceRepos: 'Cloned GitHub Workspace repositories', githubWorkspaceReposHint: 'Click a repository to fill the local directory and task name.',
+  imNotifyEnable: 'Send IM notification when scan finishes', imNotifyHint: 'Sends only task name, status, severity counts, new issues count and report ID; never includes source excerpts or secrets.',
+  imNotifyTarget: 'Notification target', imNotifyTargetHint: 'Targets from the installed IM plugin; leave default to auto-select.', imNotifyDefaultTarget: 'Default target (auto)', imNotifySavedTarget: 'Saved (not listed)',
+  imNotifyNoTargets: 'No IM targets configured yet; the default target will be used once configured.', imNotifyUnavailable: 'IM notification service is currently inactive; alerts will be skipped until enabled.',
+  imNotifySeverity: 'Minimum severity to notify', imNotifySeverityHint: 'Failed scans always trigger a notification.',
+  imNotifySeverityAll: 'All completed or failed scans', imNotifySeverityMedium: 'Medium and above (or failed)', imNotifySeverityHigh: 'High and above (or failed)', imNotifySeverityCritical: 'Critical only (or failed)',
+  imNotifyTag: 'IM alert',
 }
 export function errorKey(code: string): LocaleKey {
   const keys: Record<string, LocaleKey> = { 'empty-submission': 'emptySubmission', 'chinese-required': 'chineseRequired', 'redacted-secret': 'redactedSecret', 'scan-session-unavailable': 'sessionUnavailable', 'invalid-arguments': 'invalidArguments', 'unread-citation': 'unreadCitation', 'citation-required': 'citationRequired', 'source-only': 'sourceOnly', 'read-budget': 'readBudget', 'source-changed': 'sourceChanged', 'unknown-finding': 'unknownFinding', 'plan-required': 'planRequired', 'plan-already-started': 'planStarted', 'unsupported-tool': 'unsupportedTool', 'tool-rejected': 'unsupportedTool', 'evidence-unavailable': 'agentEvidenceMissing', 'file-budget': 'agentContextLimit', 'finding-budget': 'agentContextLimit', 'evidence-required': 'agentEvidenceMissing', 'report-directory-unavailable': 'reportAccess', 'invalid-input': 'invalidInput', 'task-changed': 'taskChanged', 'task-busy': 'taskBusy', 'queue-full': 'queueFull', 'task-not-found': 'taskNotFound', 'absolute-path-required': 'pathRequired', 'code-directory-required': 'codeDirectory', 'service-stopped': 'serviceStopped', 'task-store-locked': 'storeLocked', 'local-hook-only': 'localHookOnly', 'settings-read-only': 'readOnly', 'scan-failed': 'scanFailed', 'host-restarted': 'hostRestarted', 'store-write-failed': 'storeFailed', 'task-store-full': 'storeFailed', 'hook-failed': 'hookFailed', 'source-unavailable': 'sourceUnavailable', 'invalid-source-location': 'sourceUnavailable',

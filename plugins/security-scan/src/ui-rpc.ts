@@ -6,7 +6,7 @@ import { RepairRequestSchema, HookRequestSchema, SettingsSchema, SuppressRequest
 const empty = z.object({}).strict()
 const id = z.object({ id: z.string().uuid() }).strict()
 const task = id.extend({ revision: z.number().int().positive() })
-/** Human-facing mutations use the public loopback Connection channel, not model tools. */
+/** Human-facing mutations use the owner-authenticated Connection channel, not model tools. */
 export function createSecurityRpc(ready: Promise<SecurityTasks>, log: (error: unknown) => void): (method: string, payload: unknown, signal: AbortSignal) => ReturnType<ConnectionRpcHandler> {
   return async (endpoint, payload, signal) => {
     try {
@@ -15,6 +15,7 @@ export function createSecurityRpc(ready: Promise<SecurityTasks>, log: (error: un
       switch (endpoint) {
         case 'setup': empty.parse(payload); service.setup(); value = null; break
         case 'models': empty.parse(payload); value = await service.models(); break
+        case 'listIntegrations': empty.parse(payload); value = await service.listIntegrations(); break
         case 'state': empty.parse(payload); value = await service.state(); break
         case 'save': { const request = z.object({ config: TaskConfigSchema, id: z.string().uuid().optional(), revision: z.number().int().positive().optional() }).strict().parse(payload); value = await service.save(request.config, request.id, request.revision); break }
         case 'remove': { const request = task.parse(payload); await service.remove(request.id, request.revision); value = null; break }

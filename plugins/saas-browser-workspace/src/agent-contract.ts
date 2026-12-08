@@ -52,8 +52,57 @@ export const ActionReview = z.object({
   target: z.object({ left: z.number(), top: z.number(), width: z.number(), height: z.number() }),
 })
 export type ActionReview = z.infer<typeof ActionReview>
+export const SiteSummary = z.object({
+  id: z.string(),
+  name: z.string(),
+  url: z.string(),
+  source: z.enum(['config', 'user']),
+  executionModes: z.array(z.enum(['debug', 'use'])).default([]),
+  approvalEnabled: z.boolean().default(false),
+})
+export type SiteSummary = z.infer<typeof SiteSummary>
+export interface SiteConfigData {
+  id?: string
+  name: string
+  url: string
+  allowedOrigins: string[]
+  blockedHosts?: string[]
+  loginPaths?: string[]
+  navigationPaths?: string[]
+  navigationQueryKeys?: string[]
+  approvalPaths?: string[]
+  readOnlyLabels?: string[]
+  promptHint?: string
+  execution?: Array<{
+    mode: 'debug' | 'use'
+    origin: string
+    paths: string[]
+    scope: string
+    input: string
+    submit: string
+    output: string
+    busy: string
+    error: string
+    labels?: string[]
+  }>
+  selectors?: {
+    search: string; results: string; card: string; name: string; type: string
+    version: string; tags: string; description: string
+  }
+  emptyText?: string
+  screenshotMasks?: string[]
+}
+export interface ManagedSiteInfo {
+  id: string
+  source: 'config' | 'user'
+  site: SiteConfigData
+}
+export interface SiteListResponse {
+  sites: ManagedSiteInfo[]
+  defaultSiteId?: string
+}
 export const AgentState = z.object({
-  sessionId: AgentSession, configured: z.boolean(), siteName: z.string(), phase: z.enum(['ready', 'queued', 'working', 'awaiting_input', 'awaiting_approval', 'human', 'failed']),
+  sessionId: AgentSession, configured: z.boolean(), siteId: z.string().optional(), siteName: z.string(), defaultSiteId: z.string().optional(), sites: z.array(SiteSummary).default([]), phase: z.enum(['ready', 'queued', 'working', 'awaiting_input', 'awaiting_approval', 'human', 'failed']),
   operation: z.string(), view: z.enum(['table', 'list', 'summary', 'details', 'results']).default('table'), title: z.string(),
   executionEnabled: z.boolean().default(false), executions: z.array(ExecutionResult).default([]),
   observation: PageObservation.optional(), listing: PageObservation.optional(), details: PageObservation.optional(), selected: AgentRecord.optional(), executionModes: z.array(z.enum(['debug', 'use'])).default([]), question: Question.optional(), selectedId: z.string().optional(),
@@ -66,7 +115,7 @@ export type AgentState = z.infer<typeof AgentState>
 export function latestAgentState(previous: AgentState | undefined, next: AgentState): AgentState {
   return previous && previous.sessionId === next.sessionId && previous.generation === next.generation && previous.revision >= next.revision ? previous : next
 }
-export const BrowserArgs = z.object({ action: z.enum(['open', 'observe', 'fill', 'select', 'press', 'click', 'submit', 'wait', 'back', 'scroll']), url: z.string().url().max(2000).optional(), observation_id: z.string().uuid().optional(), ref: z.string().max(30).optional(), text: z.string().max(2000).optional(), request_id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional(), delta: z.number().int().min(-1200).max(1200).optional() }).strict()
+export const BrowserArgs = z.object({ action: z.enum(['open', 'observe', 'fill', 'select', 'press', 'click', 'submit', 'wait', 'back', 'scroll']), site: z.string().min(1).max(100).optional(), url: z.string().url().max(2000).optional(), observation_id: z.string().uuid().optional(), ref: z.string().max(30).optional(), text: z.string().max(2000).optional(), request_id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional(), delta: z.number().int().min(-1200).max(1200).optional() }).strict()
 export type BrowserArgs = z.infer<typeof BrowserArgs>
 export const HumanInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('click'), x: z.number().min(0).max(1600), y: z.number().min(0).max(1200) }).strict(),

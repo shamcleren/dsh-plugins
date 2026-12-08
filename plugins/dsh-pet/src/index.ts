@@ -21,10 +21,11 @@ import { Config as ConfigSchema, PetSettings } from './config.js'
 import { HelperProcess } from './helper-process.js'
 import { resolveSelection, retireBundledAlias, syncPacks, type PetPack } from './packs.js'
 import { MessageKind, type CompanionMessage } from './protocol.js'
-import { registerPetRoutes } from './server.js'
+import { RestartBackoff } from './restart-backoff.js'
+import { ActivationChannel, registerPetRoutes } from './server.js'
 import { canonicalPetId, PET_ID_ALIASES, RETIRED_PET_IDS } from './shared/picker.js'
 import { PanelStateStore, type Position } from './state-store.js'
-import { PetStatusTracker } from './status.js'
+import { PetStatusTracker, resolveStatusLocale } from './status.js'
 
 type PlainConfig = import('./config.js').Config
 type LiveConfig = Omit<PlainConfig, keyof PetSettings> & { [K in keyof PetSettings]: Volatile<PetSettings[K]> }
@@ -38,14 +39,15 @@ export type { Config as DesktopPetConfig } from './config.js'
 export { PetSettings } from './config.js'
 export { MessageKind } from './protocol.js'
 export { HelperProcess } from './helper-process.js'
-export { PetStatusTracker } from './status.js'
+export { RestartBackoff } from './restart-backoff.js'
+export { ActivationChannel } from './server.js'
+export { PetStatusTracker, MAX_SESSION_RECORDS, resolveStatusLocale } from './status.js'
 
 export const name = 'desktop-pet'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const HELPER_BINARY = join(here, 'helper', 'darwin', 'desktop-pet-helper.app', 'Contents', 'MacOS', 'desktop-pet-helper')
 const BUNDLED_PETS_DIR = join(here, '..', 'assets', 'pets')
-const HELPER_RESTART_DELAY_MS = 2000
 
 /** Validate the Helper's `move` payload as a finite screen position. */
 function parsePosition(value: unknown): Position | null {
@@ -86,10 +88,19 @@ export function apply(ctx: Context, config: PlainConfig | LiveConfig): void {
   // sends MOVE then CLOSED; serial processing makes the position write a
   // durable happens-before boundary for plugin disposal.
   let messageQueue: Promise<void> = Promise.resolve()
-  /** Session id the browser card should open next; consumed by the activate route. */
-  let pendingActivation: string | null = null
 
-  const tracker = new PetStatusTracker(ctx)
+  const activation = new ActivationChannel()
+  const restartBackoff = new RestartBackoff()
+  const tracker = new PetStatusTracker(ctx, {
+    locale: resolveStatusLocale(process.env.LC_ALL ?? process.env.LC_MESSAGES ?? process.env.LANG),
+  })
+
+  const clearRestartTimer = (): void => {
+    if (restartTimer !== undefined) {
+      clearTimeout(restartTimer)
+      restartTimer = undefined
+    }
+  }
 
   const buildConfigPayload = async () => {
     const state = await stateStore.load()
@@ -134,6 +145,8 @@ export function apply(ctx: Context, config: PlainConfig | LiveConfig): void {
       startHelper()
       await pushConfig()
     } else {
+      clearRestartTimer()
+      restartBackoff.reset()
       const currentHelper = helper
       helper = undefined
       if (currentHelper !== undefined) await currentHelper.stop()
@@ -183,7 +196,7 @@ export function apply(ctx: Context, config: PlainConfig | LiveConfig): void {
       }
       case MessageKind.ACTIVATE:
         if (typeof message.sessionId === 'string' && message.sessionId !== '') {
-          pendingActivation = message.sessionId
+          activation.publish(message.sessionId)
           tracker.acknowledge(message.sessionId)
         }
         break
@@ -201,21 +214,31 @@ export function apply(ctx: Context, config: PlainConfig | LiveConfig): void {
   }
 
   const startHelper = (): void => {
-    if (disposed || helper !== undefined) return
+    if (disposed || !source().enabled || helper !== undefined) return
+    clearRestartTimer()
     if (!existsSync(HELPER_BINARY)) {
       logger.warn(`desktop-pet: helper binary not found at ${HELPER_BINARY}`)
       return
     }
+    restartBackoff.markStarted()
     helper = new HelperProcess({
       binaryPath: HELPER_BINARY,
       onMessage: handleMessage,
       onError: error => logger.warn(`desktop-pet: helper error: ${error.message}`),
       onExit: () => {
         helper = undefined
-        if (!disposed) {
-          restartTimer = setTimeout(startHelper, HELPER_RESTART_DELAY_MS)
-          restartTimer.unref()
+        if (disposed || !source().enabled) return
+        const delay = restartBackoff.recordCrash()
+        if (delay === null) {
+          logger.error('desktop-pet: helper crashed repeatedly; automatic restart paused until re-enabled')
+          return
         }
+        logger.warn(`desktop-pet: helper exited unexpectedly; restarting in ${delay}ms`)
+        restartTimer = setTimeout(() => {
+          restartTimer = undefined
+          startHelper()
+        }, delay)
+        restartTimer.unref()
       },
       onStderr: line => logger.warn(`desktop-pet[helper]: ${line}`),
     })
@@ -248,23 +271,16 @@ export function apply(ctx: Context, config: PlainConfig | LiveConfig): void {
     settingsCtx.effect(() => () => { settingsProvider = undefined })
   })
 
-  // Expose the scanned packs and their spritesheets to the browser card, which
-  // renders the thumbnail picker from this route, plus the pending-activation
-  // route the card polls to open the chat window a task click requested.
-  ctx.inject(['webServer'], webCtx => {
-    registerPetRoutes(webCtx, packsDir, () => packs, {
-      consumeActivation: () => {
-        const id = pendingActivation
-        pendingActivation = null
-        return id
-      },
-    })
+  // Expose owner-authenticated pet pack routes and the SSE activation stream
+  // only when both webServer and DSH connection authentication are available.
+  ctx.inject(['webServer', 'connection'], webCtx => {
+    registerPetRoutes(webCtx, packsDir, () => packs, activation)
   })
 
   ctx.effect(() => async () => {
     disposed = true
-    if (restartTimer !== undefined) clearTimeout(restartTimer)
-    restartTimer = undefined
+    clearRestartTimer()
+    activation.dispose()
     tracker.dispose()
     const currentHelper = helper
     helper = undefined

@@ -1,7 +1,8 @@
 /** Browser-safe Marketplace values used by the external client bundle. */
 
 export interface MarketplaceArtifact {
-  readonly path: string
+  readonly path?: string
+  readonly url?: string
   readonly sha256: string
   readonly size: number
 }
@@ -26,12 +27,14 @@ export interface InstalledPlugin {
 
 export interface MarketplaceState {
   readonly baseUrl: string
+  readonly gitlabBaseUrl?: string
   readonly gongfengBaseUrl?: string
   readonly repository: string
   readonly ref: string
   readonly repositoryUrl: string
   readonly host: 'gongfeng' | 'github'
   readonly oauthConfigured: boolean
+  readonly oauthClientConfigured?: boolean
   readonly nativeRestartAvailable: boolean
   readonly installed: readonly InstalledPlugin[]
 }

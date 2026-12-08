@@ -7,6 +7,21 @@ export const repositoryName = z.string().max(180).regex(/^[A-Za-z0-9][A-Za-z0-9-
 const accountSchema = z.object({ login: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/), id: z.number().int().positive() })
 const repoSchema = z.object({ full_name: repositoryName, private: z.boolean(), default_branch: z.string().min(1).max(255), permissions: z.object({ push: z.boolean() }).optional() })
 
+export function classifyGhError(result: Pick<Result, 'stdout' | 'stderr'>): 'rateLimited' | 'networkError' | 'signIn' | 'commandFailed' {
+  const output = `${result.stderr}\n${result.stdout}`
+  // GitHub rate limits may arrive as HTTP 403 or HTTP 429; check before generic 403 auth errors.
+  if (/\b(?:rate\s+limit|secondary\s+rate\s+limit|too\s+many\s+requests|http\s+429)\b/iu.test(output)) {
+    return 'rateLimited'
+  }
+  if (/(?:\bdial\s+tcp\b|\bENOTFOUND\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bECONNRESET\b|\bEAI_AGAIN\b|\bENETUNREACH\b|\bEHOSTUNREACH\b|could\s+not\s+resolve\s+host|no\s+such\s+host|network\s+is\s+unreachable|connection\s+(?:refused|reset|timed\s+out)|i\/o\s+timeout|context\s+deadline\s+exceeded|\btls\b|x509:|certificate\s+(?:signed\s+by\s+unknown|verify\s+failed|has\s+expired))/iu.test(output)) {
+    return 'networkError'
+  }
+  if (/(?:not\s+logged\s+into|gh\s+auth\s+login|authentication\s+(?:required|failed)|bad\s+credentials|requires\s+authentication|token\s+(?:expired|invalid|revoked)|missing\s+required\s+scope|resource\s+not\s+accessible\s+by\s+integration|\bhttp\s+401\b|\bhttp\s+403\b)/iu.test(output)) {
+    return 'signIn'
+  }
+  return 'commandFailed'
+}
+
 export class GitHub {
   login: Login | null = null
   private loginAbort: AbortController | undefined
@@ -14,7 +29,7 @@ export class GitHub {
   constructor(private readonly run: Execute, private readonly options: () => CommandOptions) {}
   private async api(path: string): Promise<unknown> {
     const result = await this.run('gh', ['api', '--hostname', 'github.com', path], { ...this.options(), timeoutMs: 15_000 })
-    if (result.code !== 0) throw new WorkspaceError('signIn')
+    if (result.code !== 0) throw new WorkspaceError(classifyGhError(result))
     try { return JSON.parse(result.stdout) as unknown } catch { throw new WorkspaceError('commandFailed') }
   }
   async account(): Promise<Account> { return accountSchema.parse(await this.api('/user')) }

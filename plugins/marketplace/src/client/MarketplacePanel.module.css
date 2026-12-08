@@ -30,6 +30,7 @@
 .list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 14px; border: 1px solid var(--dsw-alias-border-l2, #46484d); border-radius: 11px; }
 .danger { color: var(--dsh-color-danger, #f08b8b) !important; background: transparent !important; }
+.dangerConfirm { color: var(--dsh-color-danger, #f08b8b) !important; border-color: var(--dsh-color-danger, #f08b8b) !important; background: color-mix(in srgb, var(--dsh-color-danger, #f08b8b) 14%, transparent) !important; }
 .empty { margin: 0; padding: 28px; text-align: center; border: 1px dashed var(--dsw-alias-border-l2, #46484d); border-radius: 12px; }
 @media (max-width: 720px) {
   .sourceCard, .list li { align-items: stretch; flex-direction: column; }

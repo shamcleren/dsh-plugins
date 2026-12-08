@@ -1,10 +1,10 @@
 # Desktop Pet（桌面悬浮宠物）
 
-> 状态：已实现（2026-09） · 平台：macOS · 目录：`plugins/dsh-pet`（自包含代码、5 个默认宠物包与通用原生 Helper）
+> 状态：已实现 · 平台：macOS · 目录：`plugins/dsh-pet`（自包含代码、精简 `maltese` 默认宠物包与通用原生 Helper）
 
 ## 背景与目标
 
-复用内置及用户本机有权使用的 Codex 兼容宠物精灵图资源，在 DeepSeek Harness Desktop 上实现桌面悬浮宠物。插件内置 5 个默认包，另可从 `~/.codex/pets/` 读取或由用户自行放入 DSH 数据目录：
+复用内置及用户本机有权使用的 Codex 兼容宠物精灵图资源，在 DeepSeek Harness Desktop 上实现桌面悬浮宠物。插件内置 `maltese` 作为精简 starter 默认包，另可从 `~/.codex/pets/` 自动只读导入或由用户自行放入 `DSH_HOME/desktop-pet/packs/`：
 
 - **资源来源**：启动时先把包内 `assets/pets/` 的默认宠物、再把可选外部目录中的合法宠物幂等复制进 DSH 自己的数据目录；图片许可与 MIT 代码许可分离。
 - **架构**：桌面悬浮宠物（透明、置顶、可拖拽、**原地不动**的窗口 + 头顶状态气泡），而非网页内 overlay。
@@ -38,7 +38,7 @@
 - 目标目录 `DSH_HOME/desktop-pet/packs/`（通过 `@deepseek-ai/dsh-home-paths` 的 `dshHomePath('desktop-pet','packs')` 解析），归属清晰、可重装。
 - 复制幂等：按 `pet.json` 的 `id` 校验精灵图像素尺寸与 `spriteVersionNumber`；目标中没有该 id 时复制，已有同 id 内容保留，不删除未知目录。
 - Helper 直接从 `packs/<id>/<spritesheetPath>` 读取精灵图（无 HTTP、无 cookie 依赖）。
-- 浏览器设置卡片的缩略图则经宿主 WebServer 的两条只读回环路由（见第 7 节）读取，二者互不依赖。
+- 浏览器设置卡片的缩略图则经宿主 WebServer 的已鉴权路由（见第 7 节）读取，二者互不依赖。
 
 ### 4. 状态映射（DSH → 宠物）
 
@@ -94,7 +94,7 @@
 - **尺寸**：默认 112px（80–224，纵横比 192:208），经 Web 设置卡片的 `petSize` 字段配置（Helper 端不再提供档位菜单）。
 - **点击**（未拖动）：仅宠物本体响应，原地播放 `waving` 打招呼，同时把键盘与窗口焦点交还给启动该插件的 DeepSeek Harness 客户端，保留客户端当前会话。宿主在 `config` 中传入真实父进程 `hostPid`，Helper 用 `NSRunningApplication(processIdentifier:)` 精确激活该实例，因此开发版与安装版同时运行时不会按应用名误选。任务卡与透明面板空白区域不会误触发拖拽或挥手。
 - **右键菜单**：仅"隐藏宠物"一项——立即隐藏窗口并回传 `hide`，插件据此写 `enabled:false`；宠物选择与尺寸统一在 Web 设置卡片里配置。
-- **任务动态卡**：显示在宠物头顶（有活跃任务时），顶部汇总“进行中 / 需要处理 / 执行失败 / 已完成”的任务数；每项分为身份行（状态点、阶段、稳定任务标题）、最多两行的具体摘要、元信息与可点击动作三层。状态点颜色按 `waiting`（琥珀）/`failed`（红）/`review`（绿）/`running`（蓝）区分，宽度限制为 320–380pt；悬停有背景反馈和手型光标，长文截断而不会撑破卡片。出现/消失只向上扩展/收缩窗口，**宠物屏幕位置保持不变**。**点击任务行即聚焦客户端并跳转到对应会话窗口**：Helper 回传 `activate {sessionId}`、激活 `hostPid` 对应的 Harness 实例，宿主存入待激活队列，浏览器侧常驻 bundle 轮询 `GET /desktop-pet/activate` 后调 `uiWorkspace.openSession(sessionId)`（详见第 7 节）；若该项为 `review`，点击同时将其标记为已查看并从卡片移除。任务行点击不再额外触发宠物挥手。无活跃任务时不显示卡片或常驻气泡。
+- **任务动态卡**：显示在宠物头顶（有活跃任务时），顶部汇总“进行中 / 需要处理 / 执行失败 / 已完成”的任务数；每项分为身份行（状态点、阶段、稳定任务标题）、最多两行的具体摘要、元信息与可点击动作三层。状态点颜色按 `waiting`（琥珀）/`failed`（红）/`review`（绿）/`running`（蓝）区分，宽度限制为 320–380pt；悬停有背景反馈和手型光标，长文截断而不会撑破卡片。出现/消失只向上扩展/收缩窗口，**宠物屏幕位置保持不变**。**点击任务行即聚焦客户端并跳转到对应会话窗口**：Helper 回传 `activate {sessionId}`、激活 `hostPid` 对应的 Harness 实例，宿主经已鉴权 SSE 流 `GET /desktop-pet/events` 立即推送给所有已连接浏览器标签页（或在无 `EventSource` 环境下经 `POST /desktop-pet/activate` 消费），浏览器侧调 `uiWorkspace.openSession(sessionId)`（详见第 7 节）；若该项为 `review`，点击同时将其标记为已查看并从卡片移除。任务行点击不再额外触发宠物挥手。无活跃任务时不显示卡片或常驻气泡。
 
 ### 7. Web 设置页配置卡片
 
@@ -107,23 +107,25 @@
 
 **宠物选择（缩略图网格，`petId` 不再手填）**：设置卡片的宠物 ID 文本框被替换为缩略图网格——把宠物包复制进 `DSH_HOME/desktop-pet/packs/` 后，卡片即列出每个宠物的缩略图（Codex 精灵图的首帧），点选即写 `petId`，复用 Codex 的选宠方式：
 
-- 宿主经 `ctx.webServer.register`（`@deepseek-ai/dsh-host-webserver`）暴露两条**只读、回环（127.0.0.1）**路由：`GET /desktop-pet/packs`（宠物清单 JSON，含精灵图 URL 与像素尺寸）与 `GET /desktop-pet/sprite/<id>`（精灵图 WebP 字节）。清单里的 `spriteUrl` 指向后者。路由故意放在 `/api/` 之外——`/api` 是 `dsh-client-connection` 的 RPC 命名空间，带 Host/Origin fence 与浏览器 cookie，会让缩略图 fetch 收到 401；这些只读、非敏感资产按非 index 静态资源公开即可。
-- 缩略图无需服务端解码：浏览器原生解码 WebP，卡片用 CSS `background-image` + `background-size`/`background-position` 裁出首帧 cell（192×208，行 0 列 0）。
-- 两条路由按"非 index 静态资源"处理（回环 + 只读 + 用户自有资产，非敏感），不要求 index 响应的浏览器鉴权；`<id>` 严格白名单（仅允许已扫描包 id）并拒绝路径穿越，再叠加 `resolve` 前缀校验后才读文件。
-- 卡片在挂载时 `fetch` 清单并本地校验形状（`parsePets`），选中项即时提交到 settings，失败/空列表有兜底文案。
+- 宿主经 `ctx.inject(['webServer', 'connection'], ...)` 在同时具备 `webServer` 和 `connection` 服务时注册所有 `/desktop-pet/*` 路由，并对每个请求执行 `ctx.connection.admit(request)` 且要求 `admission.peer.principal.kind === 'owner'`（缺少 `connection` 服务时默认拒绝返回 `401`）：
+  - `GET /desktop-pet/packs`：宠物清单 JSON，含精灵图 URL 与像素尺寸。
+  - `GET /desktop-pet/sprite/<id>`：精灵图 WebP 字节；`<id>` 严格白名单（仅允许已扫描包 id）并拒绝路径穿越，叠加 `resolve` 前缀校验后才读文件。
+- 缩略图无需服务端解码：同源浏览器加载自动携带 DSH 会话 cookie 并原生解码 WebP，卡片用 CSS `background-image` + `background-size`/`background-position` 裁出首帧 cell（192×208，行 0 列 0）。
+- 卡片在挂载时以 `credentials: 'same-origin'` 拉取清单并本地校验形状（`parsePets`），卸载时取消订阅 settings listener 并中止在途请求。
 
-**任务跳转（点击任务行打开会话窗口）**：DSH 是客户端发起 RPC，宿主无「推送浏览器导航」的公开 API；`uiWorkspace.openSession(sessionId)`（`@deepseek-ai/dsh-client-ui-workspace`，与侧栏 `ctx.get("uiWorkspace")` 同一能力）是仅有的客户端侧跳转入口。因此跳转走「Helper 点击 → 宿主暂存 → 浏览器轮询消费」的一次性通道：
+**任务跳转（点击任务行打开会话窗口）**：DSH 是客户端发起 RPC，宿主无「推送浏览器导航」的公开 API；`uiWorkspace.openSession(sessionId)`（`@deepseek-ai/dsh-client-ui-workspace`）是客户端侧跳转入口。跳转采用已鉴权 SSE 实时推送通道，消除轮询开销与多标签页抢占竞态：
 
-- Helper 点击任务行 → 回传 `activate {sessionId}` → 宿主存 `pendingActivation`。
-- 宿主经 `ctx.webServer.register` 暴露 `GET /desktop-pet/activate`：有待激活会话时返回 `200 {"sessionId"}` 并**清空**（一次性消费），否则返回 `204`。
-- 浏览器侧 bundle（与设置卡片同一 `dsh.client.inject`，新增 `@deepseek-ai/dsh-client-ui-workspace`）常驻 `setInterval`（500ms）轮询该路由，拿到 `sessionId` 后调 `ctx.uiWorkspace.openSession(sessionId)`。轮询在插件生命周期内运行，卸载即停止。
+- Helper 点击任务行 → 回传 `activate {sessionId}` → 宿主经 `ActivationChannel` 分发。
+- `GET /desktop-pet/events`（owner 鉴权 SSE 流）：所有已连接的浏览器标签页即时收到 `event: activate`；若点击时暂无 SSE 连接，则暂存并在首个重连时立刻下发。卸载时关闭全部打开的流并清理心跳定时器。
+- `POST /desktop-pet/activate`（owner 鉴权，仅接受 `POST`，拒绝 `GET`）：在不支持 `EventSource` 的环境下作为消费兜底，返回 `200 {"sessionId"}` 或 `204`。
+- 浏览器侧常驻 bundle 建立 `EventSource('/desktop-pet/events')`，收到事件后立即调 `ctx.uiWorkspace.openSession(sessionId)`；卸载时关闭连接。
 
 ## 组件清单
 
 1. **共享动画引擎 + 状态机**（纯 TS、可测试）：`src/shared/`。
-2. **宿主插件**：`src/`——宠物包扫描/校验/复制（`packs.ts`）、状态聚合（`status.ts`，任务列表）、位置持久化（`state-store.ts`，`position` + `positionMode`）、Profile 实时配置声明与监听（`index.ts`）、HTTP 路由（`server.ts`，经 `ctx.webServer.register`：`/desktop-pet/packs`、`/desktop-pet/sprite`、`/desktop-pet/activate`）、协议（`protocol.ts`）、Helper 生命周期（`helper-process.ts`）、入口（`index.ts`）。
+2. **宿主插件**：`src/`——宠物包扫描/校验/复制（`packs.ts`）、状态聚合与双语本地化（`status.ts`，带会话记录上限淘汰）、位置持久化（`state-store.ts`，`position` + `positionMode`）、有界指数退避重启策略（`restart-backoff.ts`）、HTTP 路由与 SSE 分发（`server.ts`，经 `ctx.webServer.register`：`/desktop-pet/packs`、`/desktop-pet/sprite`、`/desktop-pet/events`、`/desktop-pet/activate`）、协议（`protocol.ts`）、Helper 生命周期（`helper-process.ts`）、入口（`index.ts`）。
 3. **原生 Helper**（Swift + AppKit）：`native/macos/`——Atlas/Animation/Protocol/PetView/PetController/main + `build.sh` → 构建产物 `lib/helper/darwin/desktop-pet-helper.app`。
-4. **浏览器设置卡片**：`src/client/`（`index.ts`/`controller.ts`/`Card.tsx`/`locales.ts`/`styles.ts`）+ 共享选宠契约（`shared/picker.ts`）+ `tsdown.client.config.ts` → 打包产物 `lib/client.js`（lazy-CJS 工厂，经 `dsh.client.inject` 注入）。
+4. **浏览器设置卡片**：`src/client/`（`index.ts`/`activation.ts`/`controller.ts`/`Card.tsx`/`locales.ts`/`styles.ts`）+ 共享选宠契约（`shared/picker.ts`）+ `tsdown.client.config.ts` → 打包产物 `lib/client.js`（lazy-CJS 工厂，经 `dsh.client.inject` 注入）。
 
 ## 范围与限制
 

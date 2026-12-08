@@ -58,16 +58,26 @@ try {
   await mkdir(home)
   if (target.kind === 'native') console.log('Native macOS bundle: Node ' + (await command(['--version'])).trim() + ', official DSH ' + target.version + ', isolated Web profile (native window not automated)')
   const catalog = JSON.parse(await readFile(join(repo, 'marketplace.json'), 'utf8'))
-  env.DSH_SMOKE_ARTIFACT = join(repo, catalog.plugins.find(entry => entry.id === 'wecom-tools').artifact.path)
-  for (const entry of catalog.plugins) await releaseArtifact(repo, entry)
+  const resolveLocalTarball = async (fromRepo, entry) => {
+    const bytes = await releaseArtifact(fromRepo, entry)
+    if (entry.artifact?.path) return join(fromRepo, entry.artifact.path)
+    const dir = join(scratch, 'resolved-artifacts')
+    await mkdir(dir, { recursive: true })
+    const file = join(dir, entry.artifact.sha256 + '.tgz')
+    await writeFile(file, bytes)
+    return file
+  }
+  const currentTarballs = new Map()
+  for (const entry of catalog.plugins) currentTarballs.set(entry.id, await resolveLocalTarball(repo, entry))
+  env.DSH_SMOKE_ARTIFACT = currentTarballs.get('wecom-tools')
   const previousRepo = previousRepoArg ? resolve(previousRepoArg.slice('--previous-repo='.length)) : repo
   const previousCatalog = update ? JSON.parse(await readFile(join(previousRepo, 'marketplace.json'), 'utf8')) : catalog
   if (update) {
     const version = JSON.parse(await readFile(join(previousRuntime, 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8')).version
     assert.ok(previousCatalog.plugins.every(entry => entry.dshVersion === version), 'Previous catalog must match the previous runtime')
-    for (const entry of previousCatalog.plugins) await releaseArtifact(previousRepo, entry)
   }
-  const artifacts = previousCatalog.plugins.map(entry => join(previousRepo, entry.artifact.path))
+  const artifacts = []
+  for (const entry of previousCatalog.plugins) artifacts.push(update ? await resolveLocalTarball(previousRepo, entry) : currentTarballs.get(entry.id))
   if (update) {
     // A disposable repository-owned retirement fixture; never read the user's installed profile.
     const retired = join(scratch, 'retired-plugin')
@@ -145,7 +155,7 @@ try {
     for (const entry of introduced) assert.equal(after.dependencies[entry.package], undefined, entry.id + ': update must not install new optional plugins')
     console.log('dhp update: all ' + retained.length + ' installed plugins retained, releases upgraded, settings preserved, repeat is a no-op; new optional plugins were not installed')
     if (introduced.length) {
-      await command([cli, 'plugin', '--profile', profileName, '--config.ignore-scripts=true', 'add', ...introduced.map(entry => join(repo, entry.artifact.path)), '--save-exact'])
+      await command([cli, 'plugin', '--profile', profileName, '--config.ignore-scripts=true', 'add', ...introduced.map(entry => currentTarballs.get(entry.id)), '--save-exact'])
       console.log('Explicitly installed ' + introduced.length + ' new optional plugins for the remaining isolated Host checks')
     }
   }

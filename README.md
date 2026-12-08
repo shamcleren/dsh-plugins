@@ -1,103 +1,97 @@
-# DeepSeek Harness 个人 AI 工作台
+# DSH Workbench Suite · DeepSeek Harness 旗舰工作台套件
 
-基于官方 DeepSeek Harness 的个人 AI 工作台，连接桌面与微信，提供开发、安全扫描、资料整理和任务结果交付。按需启用独立插件，通过公开扩展点接入，无需修改 DSH 官方源码。
+面向个人开发者与工程团队的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）旗舰场景插件套件，围绕官方 DSH 的公开扩展点构建，**零私改上游源码**，兼容官方 **DSH Desktop、Web 与远程主机/VPS 部署**，并可选配套 macOS 原生增强壳。
 
-日常可以在桌面处理项目，在微信中发起任务、处理审批并接收结果。`dhp mode list` 提供远程开发与资料简报的组合入口，`dhp mode plan <场景 ID>` 查看准备步骤和任务示例。
+核心聚焦三大高壁垒垂直能力与跨插件闭环：
 
-## 安装与启动
+1. **全渠道 IM 工作台 (`im`)**：统一管理个人微信与企业微信机器人，支持远程派活、审批、追问与跨平台主动通知 (`im_notify`)，已解除 `127.0.0.1` 硬锁，适配 Mac mini / Linux 服务器 7×24 常驻部署。
+2. **代码安全审计与修复闭环 (`security-scan`)**：免模型 Token 的 Semgrep/Gitleaks/OSV 规则扫描 + 只读运行时基线 + 证据化 AI 审计 + 独立分支修复复扫闭环；可自动发现 `github-workspace` 仓库，并在扫描完结或命中高危问题时经 `im` 主动推送摘要。
+3. **人机协同 SaaS 浏览器工作台 (`saas-browser-workspace`)**：支持多站点可视化管理、CDP 实时原页面分屏接管、写操作逐项审批卡与幂等执行收据，将企业内部门户与 SaaS 接入受控 Agent 工作流。
 
-需要 Git、make 和 GitHub 网络访问；**无需预装 Node.js、npm 或 pnpm**。macOS 请先安装命令行开发工具：`xcode-select --install`。安装过程需要联网下载依赖。
+---
+
+## 快速开始（双轨接入）
+
+当前锁定并验证官方 `@deepseek-ai/dsh@0.2.1-rc.5`。你可以任选**轻量直装**或**托管工作台一键装配**：
+
+### 方式一：单插件直装到已有官方 DSH（零克隆，推荐）
+
+如果你已安装官方 DSH（Web 或 Desktop），无需克隆本仓库或编译本地壳：
+
+- **npm 直接安装旗舰安全扫描**：
+  ```sh
+  dsh plugin --profile web add @shamcleren/dsh-security-scan@0.19.0
+  ```
+- **通过官方发现索引浏览全部套件**：本仓库提供经 `@deepseek-ai/dsh-plugin-market-index` Format 1 校验的 [dsh-market-index.json](dsh-market-index.json)，可在官方 DSH 插件发现页添加索引 URL：
+  `https://raw.githubusercontent.com/shamcleren/dsh-plugins/main/dsh-market-index.json`
+
+### 方式二：托管工作台 + 一键场景装配 (`dhp mode apply`)
+
+适合希望统一管理锁定运行时、自动事务升级、多插件一键场景装配，或在 macOS 使用微信系统分享 / 热重启增强壳的用户（**无需预装 Node.js、npm 或 pnpm**）：
 
 ```sh
 git clone https://github.com/shamcleren/dsh-plugins.git
 cd dsh-plugins
-make init
-open "dist/DeepSeek Harness.app"
+make init                     # Linux 安装 Web 版；macOS 额外构建可选原生增强壳（仅 Web 加 WEB_ONLY=1）
+./dhp mode list               # 查看 4 套精选场景组合
+./dhp mode apply devsecops-workbench   # 一键安装安全审计 + GitHub + IM 闭环所需插件
+./dhp restart                 # 启动或热重启 DSH
 ```
 
-Linux 安装后使用 `./dist/bin/dsh` 启动 Web 版。首次打开 DSH，按界面配置模型；已有配置会直接复用。
+> 常用场景 ID：`remote-development`（远程开发）、`devsecops-workbench`（安全审计闭环）、`research-briefing`（资料简报）、`enterprise-ops`（企微协同 + SaaS 浏览器代理）。支持 `--dry-run` 先行预览，不自动修改你的模型、凭据或定时任务。更多安装选项（`WEB_ONLY=1`、自定义 `DIR`、故障续装与 `dhp gc`）见 [安装选项](docs/installation.md)。
 
-- App 与运行时位于项目的 `dist/`，默认端口 **3080**。
-- 实时配置保存在 **`~/.dsh/profiles/web/cordis.patch.yml`**；旧 `settings.yaml` 首次启动时由官方导入，并保留备份。会话、凭据和插件数据仍在 `~/.dsh`。
-- 基础安装不额外添加本仓库插件。已有 DSH 配置会保留，本仓库已安装插件会同步升级到兼容版本；不同安装目录或端口仍共享这份数据，请先退出原来的 DSH。
+---
 
-没有 make、仅安装 Web 版、自定义路径或安装失败续装，见 [安装选项](docs/installation.md)。
+## 插件矩阵
 
-## 安装插件
+| 定位 | 插件名 | 核心能力与文档 |
+| --- | --- | --- |
+| **核心旗舰** | `im` | [统一管理个人微信与企微机器人、共享会话、审批、跨平台 `im_notify` 与远程部署](plugins/im/README.md) |
+| **核心旗舰** | `security-scan` | [Python/Go/JS 安全扫描、证据化 AI 审计、修复复扫闭环与可选 IM/GitHub 联动](plugins/security-scan/README.md) |
+| **核心旗舰** | `saas-browser-workspace` | [多站点人机协同 SaaS 浏览器：可视化站点配置、CDP 实时接管、写操作审批卡与幂等执行](plugins/saas-browser-workspace/README.md) |
+| **协同基座** | `github-workspace` | [自动准备 `gh` CLI、按组织接入仓库、`git-crypt` 加密解锁、按仓库并发锁与自动同步](plugins/github-workspace/README.md) |
+| **轻能力包** | `web-search` | [免 API Key 的 Exa 联网搜索与正文读取，支持自定义 MCP 端点与高可用重连](plugins/web-search/README.md) |
+| **轻能力包** | `wecom-tools` | [企业微信文档、智能表格、日程、会议、待办与群聊摘要办公 Skill](plugins/wecom-tools/README.md) |
+| **签名目录** | `marketplace` | [默认 GitHub + 可选通用自建 GitLab OAuth 的 SHA-256 签名插件目录页](plugins/marketplace/README.md) |
+| **macOS 增强** | `desktop-share` | [macOS 分享扩展与微信转发文件导入当前对话草稿（需配合可选 macOS 增强壳）](plugins/desktop-share/README.md) |
+| **macOS 增强** | `dsh-pet` | [轻量 macOS 桌面悬浮宠物、鉴权事件推送任务卡与外部自定义宠物包导入](plugins/dsh-pet/README.md) |
 
-以下命令在本仓库执行。单个插件用 `plugin install` 安装或更新；已安装的全部 catalog 插件用 `plugin update --all`。**安装、更新或卸载前先退出 DSH，完成后重新启动。**
+---
+
+## 日常管理命令 (`dhp`)
+
+安装后新开终端可在任意目录执行 `dhp`（仓库内可直接 `./dhp`）。**安装、更新或卸载插件前请先退出 DSH，完成后重启。**
 
 ```sh
-./dhp plugin list                     # 查看插件、安装状态和版本
-./dhp status                          # 查看运行状态、DSH/App 版本和待更新项
-./dhp doctor                          # 只读检查安装、升级兼容性、端口与备份
-./dhp plugin install security-scan    # 安装或更新安全扫描
-./dhp plugin install im               # 统一接入微信与企业微信
-./dhp plugin install web-search       # 免费联网搜索，无需 API Key
-./dhp plugin update --all             # 更新所有已安装的本仓库插件
-./dhp restart                        # 启动 DSH
+dhp status                               # 只读查看运行状态、版本与待更新项
+dhp doctor                               # 只读诊断安装、锁、兼容性、凭据权限与端口
+dhp mode list                            # 查看全部场景组合
+dhp mode apply remote-development        # 一键装配缺失插件（可加 --dry-run）
+dhp plugin list                          # 查看全部插件安装状态与版本
+dhp plugin install im                    # 安装或更新单个插件
+dhp plugin update --all                  # 更新全部已安装的本仓库插件
+dhp plugin exec security-scan -- --help  # 在当前工作目录执行已安装插件 CLI
+dhp gc --keep 3                          # 清理历史 profile 备份与已确认失效的锁备份
+dhp update                               # 同步 GitHub main 并事务升级运行时、插件与 App（离线加 --no-sync）
+dhp restart                              # 重启 DSH（Web 模式加 --web）
 ```
 
-卸载使用 `./dhp plugin remove <插件名>`，保留插件数据。安装后新开终端，也可在任意目录使用 `dhp`。
+卸载插件使用 `dhp plugin remove <插件名>`（保留配置与用户数据）。详细插件管理、源码开发安装与重启边界见 [插件管理指南](docs/plugin-management.md)。
 
-| 插件名 | 用途与使用说明 |
-| --- | --- |
-| `security-scan` | [Python、Go、JS/TS 安全扫描与 AI 审计](plugins/security-scan/README.md) |
-| `web-search` | [免费 Exa 网页搜索与正文读取，无需 API Key](plugins/web-search/README.md) |
-| `github-workspace` | [自动准备 GitHub CLI，按组织接入仓库，解锁 git-crypt 并按项目同步](plugins/github-workspace/README.md) |
-| `desktop-share` | [macOS 分享与微信转发文件导入草稿](plugins/desktop-share/README.md) |
-| `dsh-pet` | [macOS 桌面悬浮宠物与任务状态卡](plugins/dsh-pet/README.md) |
-| `im` | [统一管理微信与企业微信、工作区、对话、审批和消息通知](plugins/im/README.md) |
-| `wecom-tools` | [企业微信办公工具](plugins/wecom-tools/README.md) |
-| `marketplace` | [Git 仓库市场](plugins/marketplace/README.md) |
-| `saas-browser-workspace` | [实验性 SaaS 浏览器工作台：查询、补参、原页面接管与结果展示](plugins/saas-browser-workspace/README.md) |
+---
 
-### 可选：通过 Git 仓库市场安装
+## 安全与架构边界
 
-首次安装可用 `make init MARKETPLACE=1`；已有安装执行 `./dhp plugin install marketplace`。
+- **最小权限与严格鉴权**：管理型 HTTP RPC 统一经官方 `connection.admit` 与 `owner` 主体校验，错误响应不回显内部堆栈或凭据；支持本机及受保护远程主机部署。
+- **确定性供应链校验**：依赖安装禁用生命周期脚本 (`--ignore-scripts`)，发布包核对精确字节大小、SHA-256 与 `sourceDigest`；已同时支持本地 `artifacts/` 与不可变 GitHub Releases URL 分发（见 [发布分发决策](docs/decisions/release-artifact-distribution.md)）。
+- **独立数据目录与原子事务**：配置、会话与凭据统一存储在 `~/.dsh`；更新使用暂存目录、事务日志与失败回滚，永不覆盖用户配置或终止未知进程。
+- **可选 macOS 原生增强壳**：`apps/macos`（`dist/DeepSeek Harness.app`）为可选增强组件，补齐官方 Desktop 尚未提供的微信系统分享扩展、零中断热重启与崩溃自愈，详见 [macOS Shell 说明](apps/macos/README.md)。
 
-启动后进入 **设置 → 插件 → Git 仓库市场 → 来源设置**。工蜂地址点击 **OAuth 登录并连接**（回调端口 3080）；GitHub 公开仓库填写 `https://github.com/owner/repo` 后点击 **保存来源**。
+---
 
-Git 仓库市场与 DSH 原生插件管理并存；本地命令安装不需要市场授权。源码安装等用法见 [插件管理指南](docs/plugin-management.md)。
+## 开发与验证
 
-## 开始安全扫描
-
-安装 `security-scan` 并启动 DSH 后：
-
-1. 点击侧边栏 **安全扫描**。首次自动准备 Semgrep、Gitleaks 和独立 Python；失败时可在“扫描设置”重试。
-2. 新建任务，填写本地代码路径或仓库 URL，选择全量、增量或暂存区扫描，点击 **保存并运行**。
-3. 在 **运行记录** 查看进度，进入 DSH 执行会话观察工具调用与审查过程；结束后打开报告。对话发起的扫描直接在原会话继续，工作台发起时创建新会话。
-
-也可以选择项目，在 **安全审计** 模式的对话中直接说：
-
-> 使用 dsh-security-review 扫描当前项目，生成中文 HTML 报告，给出问题依据和修复建议。
-
-新任务和对话启动默认开启 **依赖漏洞、密钥泄露检测、Agentic AI**，明确关闭时按你的选择执行；已有任务保留原设置。AI 默认跟随 DSH 默认模型，也可在任务中下拉选择已配置模型；复用原生执行流程，安全审计模式包含 Shell、文件、搜索等基础工具，沿用 DSH 沙箱与审批。
-
-报告以中文 HTML 展示，支持筛选分组、点击文件行号查看内嵌代码、查看证据与修复建议，JSON 用于留档。任务界面还可管理历史基线、Git hooks、编辑后自动检查，以及删除已结束的运行记录和历史报告。
-
-依赖查询会向 OSV 发送包名与版本，AI 会将必要源码片段交给你配置的 DSH 模型。阅读报告时先看扫描范围与覆盖缺口；“已结束”不代表所有代码均安全。CLI 和 Git hooks 使用规则检查，不自动启动 AI。更多用法见 [安全扫描说明](plugins/security-scan/README.md)。只需要安全扫描时，也可以从 [独立仓 shamcleren/dsh-security-scan](https://github.com/shamcleren/dsh-security-scan) 的 Release 直接安装。
-
-需要不消耗模型 Token 时，关闭任务的 Agentic AI 或直接使用 CLI；外层 AI 对话本身仍可能计费。当前产品是静态扫描、可选的只读运行时基线检查（对你授权的服务地址发送最多 12 个同源 GET 请求，不是完整 DAST）以及可选 AI 源码审计；修复会话完成后自动复扫，剩余问题可继续下一轮修复。包内 29 条规则覆盖 Flask/Django、Express/Koa/Next.js/React、net/http/Gin/Echo 等常见框架；标记为误报的问题在后续扫描中自动隐藏，可在扫描设置中恢复。`uv.lock` schema v1 已纳入可选依赖检查。0.15 升级的工具/Skill 名称变更见 [迁移说明](plugins/security-scan/docs/guide.md#015-工具命名迁移)。
-
-## 更新
-
-先执行 `./dhp update --check` 查看兼容性和准备情况；退出 DSH 后，在仓库中执行：
-
-```sh
-./dhp update                          # 同步 GitHub main，并更新锁定的 DSH、已安装插件与 App
-./dhp restart
-```
-
-`make init` 与 `dhp update` 共用幂等的更新与修复流程：完整且未变化的内容直接复用，缺失或摘要变化的受管运行时、启动器、私有 Node.js 和 App 会暂存重建，保留用户配置。安装失败后可重新执行 `make init`，日常使用 `dhp update`；详情见[重复执行与恢复](docs/installation.md#重复执行与更新)。当前锁定官方 DSH **0.2.1-rc.5**（2026-10-30 核对，npm `latest` / `next`），官方 Git checkout 上的 `dhp update` 先将干净的本地 `main` 快进到 GitHub `main`，再用这份发布目录更新已安装的插件。DSH 版本不变时仍检查插件，已安装的较新版本继续通过目标运行时的兼容性检查。首次升级到支持自动同步的 dhp 前，需先手动同步一次仓库。已明确退役的本仓库插件（目前为 `codex-controller`）会经官方卸载流程移除，保留配置、凭据和会话；仅从目录消失的未知插件不会自动删除。
-
-已有 DSH 可直接升级：新版凭据保持原样，旧平面凭据先备份到 `~/.dsh/.dhp-backups/`，再由官方 DSH 转换。请退出所有使用同一 `~/.dsh` 的旧 App/CLI；升级后不要再用旧运行时读取这份数据。第三方插件不兼容时会在替换前提示，详见 [兼容与恢复](docs/installation.md#已有-dsh-的兼容与恢复)。
-
-## 开发
-
-本项目直接在 [GitHub 主仓](https://github.com/shamcleren/dsh-plugins) 维护，需求与问题使用 Issues，代码变更通过 PR 和 CI 检查。开发、发布与安全扫描独立仓的同步方式见 [GitHub 维护说明](docs/github-maintenance.md)。
-
-仅开发源码时需要准备 Node.js 和 pnpm；普通用户无需执行以下命令。
+仅开发源码时需要 Node.js 22.19+/24+ 与 pnpm 11；普通用户无需执行以下命令：
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -105,9 +99,10 @@ pnpm --dir runtime install --frozen-lockfile --ignore-scripts
 pnpm typecheck
 pnpm test
 pnpm build
-pnpm test:macos   # macOS 应用壳验证
+pnpm run market-index -- --check
+pnpm test:macos   # macOS 原生增强壳验证
 ```
 
-插件源码位于 `plugins/`，应用壳位于 `apps/macos/`，官方运行时锁定位于 `runtime/`。用户安装的是 [marketplace.json](marketplace.json) 指向的发布包；发布时需同步版本、构建产物和摘要。
+独立安全扫描分发仓为 [shamcleren/dsh-security-scan](https://github.com/shamcleren/dsh-security-scan)，由本仓源码经 `scripts/export-security-scan.mjs` 导出。
 
-更多说明：[上游兼容](docs/upstream-migration.md) · [安装设计](docs/decisions/unified-bootstrap.md)。
+更多决策文档：[定位升级决策](docs/decisions/workbench-suite-evolution.md) · [工作台交付边界](docs/decisions/personal-workbench.md) · [安装设计](docs/decisions/unified-bootstrap.md) · [上游兼容](docs/upstream-migration.md) · [GitHub 维护](docs/github-maintenance.md)。

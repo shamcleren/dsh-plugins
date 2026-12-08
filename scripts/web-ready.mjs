@@ -34,7 +34,7 @@ export async function waitForWeb({ child, logPath, offset, port, timeoutMs = 30_
           const location = response.headers.get('location')
           const ready = response.status === 200 || ([302, 303, 307, 308].includes(response.status) && location && new URL(location, url).origin === url.origin)
           await response.body?.cancel()
-          if (ready && !failure && !exited) return
+          if (ready && !failure && !exited) return { url: url.href }
         } catch { /* Retry only until this child's startup deadline. */ }
       }
       await new Promise(resolve => setTimeout(resolve, 50))

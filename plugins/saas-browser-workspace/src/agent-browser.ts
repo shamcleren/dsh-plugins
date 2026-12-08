@@ -10,7 +10,7 @@ import { INITIAL_VIEWPORT } from './live-protocol.js'
 import { Approvals } from './approval.js'
 import { Executions, executionRule, normalizeLabel, forbiddenLabel } from './agent-execution.js'
 
-const READ_LABELS = ['配置调试', '去配置调试', '查看配置', '查看详情', '详情', '基本信息', '模型配置', '提示词', '知识库', '工具', '返回', '搜索', '智能体开发', '管理我的智能体']
+export const DEFAULT_READ_LABELS = ['Details', 'View', 'Search', 'Back', 'Overview', '查看详情', '详情', '返回', '搜索'] as const
 type LocatedControl = ReturnType<typeof observePage>['controls'][number]
 
 /** Adds bounded site navigation and explicitly registered chat actions to the public browser service. */
@@ -35,6 +35,18 @@ export class AgentBrowser {
   }
   get ready(): boolean { return !!this.page && !this.page.isClosed() }
   get url(): string { return this.page?.url() ?? '' }
+  private get readOnlyLabels(): string[] {
+    return [...new Set([...DEFAULT_READ_LABELS, ...this.site.readOnlyLabels].map(normalizeLabel).filter(Boolean))]
+  }
+  private get executionLabels(): string[] {
+    return [...new Set(this.site.execution.flatMap(rule => rule.labels).map(normalizeLabel).filter(Boolean))]
+  }
+  private get popupLabels(): Set<string> {
+    return new Set(this.site.execution.filter(rule => rule.mode === 'use').flatMap(rule => rule.labels).map(normalizeLabel).filter(Boolean))
+  }
+  private get navigationLabels(): string[] {
+    return [...new Set([...this.readOnlyLabels, ...this.executionLabels])]
+  }
   get login(): boolean {
     if (!this.ready || this.url === 'about:blank') return false
     const url = new URL(this.url)
@@ -205,9 +217,9 @@ export class AgentBrowser {
       } else {
         if (!target.canClick || target.purpose !== 'navigation') throw new Error('read-only')
         const label = await locator.getAttribute('aria-label') || (await locator.innerText().catch(() => '')).trim() || ''
-        const allowed = [...READ_LABELS, ...(this.site.execution.length ? ['配置', '去使用'] : [])]
-        if (label !== target.label || forbiddenLabel(label + ' ' + (await locator.getAttribute('title') ?? '')) || !allowed.includes(normalizeLabel(label))) throw new Error('page-changed-observe-again')
-        if (normalizeLabel(label) === '去使用') {
+        const normalized = normalizeLabel(label)
+        if (label !== target.label || forbiddenLabel(label + ' ' + (await locator.getAttribute('title') ?? '')) || !this.navigationLabels.includes(normalized)) throw new Error('page-changed-observe-again')
+        if (this.popupLabels.has(normalized)) {
           this.allowPopup = true; this.popupAdmitted = false
           const popup = page.waitForEvent('popup', { timeout: 4000 }).catch(() => undefined)
           try {
@@ -246,8 +258,7 @@ export class AgentBrowser {
 
   private snapshot(page: Page) {
     const rule = executionRule(this.site, page.url())
-    const readLabels = [...READ_LABELS, ...(this.site.execution.length ? ['配置', '去使用'] : [])]
-    return page.evaluate(observePage, { selectors: this.site.selectors, readLabels, rule, emptyText: this.site.emptyText,
+    return page.evaluate(observePage, { selectors: this.site.selectors, readLabels: this.navigationLabels, rule, emptyText: this.site.emptyText,
       masks: this.site.screenshotMasks, approvalEnabled: allowsApproval(this.site, page.url()) })
   }
 
@@ -308,7 +319,7 @@ export class AgentBrowser {
         const label = el?.getAttribute('aria-label') || (el as HTMLElement | null)?.innerText?.trim() || ''
         return /保存|发布|删除|分享|权限|save|publish|delete|share|permission/i.test(label + ' ' + (el?.getAttribute('title') ?? '')) ? '' : label
       }, input)
-      if (!READ_LABELS.includes(normalizeLabel(label))) {
+      if (!this.readOnlyLabels.includes(normalizeLabel(label))) {
         if (!allowsApproval(this.site, page.url())) throw new Error('read-only')
         await this.observe()
         const candidates = [...this.controls.values()].filter(control => control.approval?.includes('click'))

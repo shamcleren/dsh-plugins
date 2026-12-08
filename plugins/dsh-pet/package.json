@@ -1,15 +1,15 @@
 {
   "name": "@shamcleren/dsh-pet",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "description": "Desktop floating pet for DeepSeek Harness with bundled and Codex-compatible pet packs",
-  "homepage": "https://gitlab.example.com/shamcleren/dsh-plugin/tree/main/plugins/dsh-pet",
+  "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/dsh-pet",
   "repository": {
     "type": "git",
-    "url": "git+https://gitlab.example.com/shamcleren/dsh-plugin.git",
+    "url": "git+https://github.com/shamcleren/dsh-plugins.git",
     "directory": "plugins/dsh-pet"
   },
   "bugs": {
-    "url": "https://gitlab.example.com/shamcleren/dsh-plugin/issues"
+    "url": "https://github.com/shamcleren/dsh-plugins/issues"
   },
   "type": "module",
   "main": "lib/index.js",
@@ -60,7 +60,6 @@
   },
   "files": [
     "lib/**/*.js",
-    "lib/**/*.js.map",
     "lib/**/*.d.ts",
     "lib/helper/**/*",
     "assets/pets/**/*",

@@ -1,17 +1,14 @@
 /** Short repository-local plugin commands, backed by the official DSH CLI. */
-import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
-import { defaultDirectory, readInstallation, repositoryRoot } from './installation.mjs'
+import { defaultDirectory, installationBusy, readInstallation, repositoryRoot } from './installation.mjs'
 import { run } from './process.mjs'
 import { resolveReleaseArtifact } from './release-artifact.mjs'
 import { retiredPlugins } from './retired-plugins.mjs'
 
 const repository = repositoryRoot
-const capture = promisify(execFile)
 const packagePattern = /^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const installedRetirementsForIm = manifest => retiredPlugins.filter(entry => entry.replacement === 'im' && Object.hasOwn(manifest?.dependencies ?? {}, entry.package))
@@ -140,7 +137,8 @@ export async function managePlugin({ action, plugin, source = false, repo = repo
   const installation = await readInstallation(directory, repo)
   const { root, dshHome, profile, launcher } = installation
   const manifestPath = join(profile, 'package.json')
-  const env = { ...process.env, DSH_HOME: dshHome,
+  const sanitizedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|SECRET|TOKEN|PASSWORD|^NODE_OPTIONS$|^NODE_PATH$/i.test(key)))
+  const env = { ...sanitizedEnv, DSH_HOME: dshHome,
     PATH: dirname(process.execPath) + ':' + join(root, 'runtime/node_modules/.bin') + ':' + (process.env.PATH ?? '') }
   const invoke = args => execute(launcher, ['plugin', '--profile', 'web', '--config.ignore-scripts=true', ...args], { cwd: repo, env })
   log('DSH profile: ' + profile)
@@ -166,13 +164,34 @@ export async function managePlugin({ action, plugin, source = false, repo = repo
     if (source) sourcePackage = await sourceDirectory(repo, entry)
     else bytes = await releaseArtifact(repo, entry, { cacheDir: join(dshHome, 'plugin-cache') })
   }
+  await installationBusy(root, dshHome)
   await mkdir(profile, { recursive: true, mode: 0o700 })
   const lockPath = join(profile, '.local-plugin.lock')
   let lock
-  try { lock = await open(lockPath, 'wx', 0o600) } catch (error) {
-    if (error.code === 'EEXIST') throw new Error('Another plugin command holds .local-plugin.lock; do not remove it while that process runs')
-    throw error
+  const acquireLocalLock = async () => {
+    try { return await open(lockPath, 'wx', 0o600) } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      const stat = await lstat(lockPath).catch(() => undefined)
+      if (stat?.isFile() && !stat.isSymbolicLink() && (process.platform === 'win32' || (stat.mode & 0o077) === 0)) {
+        const raw = (await readFile(lockPath, 'utf8').catch(() => '')).trim()
+        if (/^[1-9]\d{0,9}$/.test(raw)) {
+          const pid = Number(raw)
+          if (pid > 0 && pid <= 0x7fffffff) {
+            let alive = true
+            try { process.kill(pid, 0) } catch (probeError) { if (probeError.code === 'ESRCH') alive = false }
+            if (!alive) {
+              const stale = lockPath + '.stale-' + pid + '-' + randomUUID()
+              await rename(lockPath, stale).catch(() => {})
+              log('Recovered stale .local-plugin.lock from exited PID ' + pid)
+              return await open(lockPath, 'wx', 0o600)
+            }
+          }
+        }
+      }
+      throw new Error('Another plugin command holds .local-plugin.lock; do not remove it while that process runs')
+    }
   }
+  lock = await acquireLocalLock()
   try {
     await lock.writeFile(String(process.pid) + '\n')
     const snapshots = await Promise.all(['package.json', 'pnpm-lock.yaml'].map(async name => ({ path: join(profile, name), bytes: await optionalFile(join(profile, name)) })))
@@ -272,7 +291,7 @@ export async function executePlugin({ plugin, args = [], repo = repository, dire
     DSH_HOME: installation.dshHome,
     PATH: dirname(process.execPath) + ':' + join(installation.root, 'runtime/node_modules/.bin') + ':' + (process.env.PATH ?? ''),
   }
-  await execute(process.execPath, [executable, ...args], { cwd: repo, env })
+  await execute(process.execPath, [executable, ...args], { cwd: process.cwd(), env })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

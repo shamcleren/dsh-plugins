@@ -3,11 +3,14 @@ import { createMarketplaceRpcHandler } from '../src/rpc.ts'
 import { MarketplaceError } from '../src/errors.ts'
 
 describe('Marketplace RPC', () => {
-  it('returns safe source diagnostics while keeping unrecognized failures private', async () => {
+  it('returns safe source and OAuth diagnostics while keeping unrecognized failures private', async () => {
     const state = vi.fn(async () => { throw new MarketplaceError('github-not-public', 'GitHub repository or file is not publicly readable') })
-    const handler = createMarketplaceRpcHandler({ state } as never, vi.fn())
+    const beginOAuth = vi.fn(async () => { throw new MarketplaceError('oauth-unconfigured', 'Configure oauthClientId first') })
+    const handler = createMarketplaceRpcHandler({ state, beginOAuth } as never, vi.fn())
     const signal = new AbortController().signal
     expect(await handler('state', {}, signal)).toMatchObject({ ok: false, error: { code: 'github-not-public' } })
+    expect(await handler('beginOAuth', { repositoryUrl: 'https://git.company.example/team/plugins' }, signal))
+      .toMatchObject({ ok: false, error: { code: 'oauth-unconfigured' } })
     state.mockRejectedValueOnce(new Error('fixture-private-secret'))
     expect(JSON.stringify(await handler('state', {}, signal))).not.toContain('fixture-private-secret')
   })
@@ -24,7 +27,7 @@ describe('Marketplace RPC', () => {
     const configure = vi.fn(), beginOAuth = vi.fn()
     const handler = createMarketplaceRpcHandler({ configure, beginOAuth } as never, vi.fn())
     const signal = new AbortController().signal
-    const request = { repositoryUrl: 'https://gitlab.example.com/team/plugins' }
+    const request = { repositoryUrl: 'https://git.company.example/team/plugins' }
     expect(await handler('configure', request, signal)).toMatchObject({ ok: true })
     expect(await handler('beginOAuth', request, signal)).toMatchObject({ ok: true })
     for (const extra of [{ token: 'private-token' }, { clientId: 'custom-app' }, { ref: 'main' }]) {

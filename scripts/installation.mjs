@@ -79,10 +79,17 @@ export async function readNativeApp(root) {
   return { ...value, path: app, port: port ?? 3080 }
 }
 
-export async function installationBusy(root) {
+export async function installationBusy(root, dshHome) {
   for (const name of ['.bootstrap.lock', '.update-transaction.json']) {
     if (await optionalStat(join(root, name))) {
       throw new Error('Installation is updating; finish make init before starting DSH')
+    }
+  }
+  if (dshHome) {
+    for (const name of ['.dhp-install.lock', '.dhp-profile-update.json']) {
+      if (await optionalStat(join(dshHome, name))) {
+        throw new Error('DSH home is updating; finish the active update before modifying plugins')
+      }
     }
   }
 }

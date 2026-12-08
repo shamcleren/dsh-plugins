@@ -1,11 +1,13 @@
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '../../hub.js'
+import type {} from '../../notify.js'
 import type { Config as PlainConfig } from './config.js'
 import { type Volatile, type Context } from '@deepseek-ai/cordis'
 import { installChannelApproval } from './approval.js'
 import { installChannelTitle } from './channel-title.js'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-settings'
+import type {} from '@deepseek-ai/dsh-api-workspace-files'
 import { WSClient } from '@wecom/aibot-node-sdk'
 import { Config as ConfigSchema, configuredBots, DEFAULT_BOT_ID_ENV, DEFAULT_SECRET_ENV, DEFAULT_WORKSPACE_NAME } from './config.js'
 import type { WeComSettingsPatch } from './config.js'
@@ -19,7 +21,7 @@ import { ConversationBindings } from './bindings.js'
 import { resolveDefaultWorkspace } from './workspace.js'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { join } from 'node:path'
-import { readPresentedFile } from './files.js'
+import { createPresentedFileReader } from './files.js'
 
 export { WeComBotAccount } from './account.js'
 export type { WeComBotClient } from './account.js'
@@ -51,6 +53,7 @@ export function apply(ctx: Context, config: PlainConfig | Volatile<PlainConfig>)
     sessionId => runtime.routesSession(sessionId),
     sessionId => runtime.observesSession(sessionId))
   const logger = ctx.logger(name)
+  const readPresentedFile = createPresentedFileReader(ctx)
   installChannelTitle(ctx, logger)
   // Cloning detaches the validated readonly snapshot for existing mutable config consumers.
   const settings = (): PlainConfig => ('get' in config) ? structuredClone(config.get()) as PlainConfig : config
@@ -94,7 +97,7 @@ export function apply(ctx: Context, config: PlainConfig | Volatile<PlainConfig>)
         if (attachments === undefined) throw new Error('this deployment has no attachment store')
         return attachments.readFileStream(ref, signal)
       },
-      readPresentedFile: (sessionId, path, maxBytes, signal) => readPresentedFile(ctx, sessionId, path, '', maxBytes, signal),
+      readPresentedFile,
       readImage: async ref => {
         if (attachments === undefined) throw new Error('this deployment has no attachment store')
         return (await attachments.readImage(ref)).data
@@ -125,6 +128,14 @@ export function apply(ctx: Context, config: PlainConfig | Volatile<PlainConfig>)
       state: () => ({ ...runtime.state(), enabled: settings().connectionEnabled !== false,
         ...(settings().connectionEnabled === false ? { status: 'disabled' as const } : {}) }),
     }), 'WeCom IM adapter')
+  })
+  ctx.inject(['imNotify'], scope => {
+    scope.effect(() => scope.imNotify.registerSender({
+      platform: 'wecom',
+      listTargets: sessionId => runtime.listNotifyTargets(sessionId),
+      ownsTarget: (targetId, sessionId) => runtime.ownsNotifyTarget(targetId, sessionId),
+      send: (request, options) => runtime.sendNotification(request, options),
+    }), 'WeCom IM notify sender')
   })
   ctx.on('loader/volatile-update', () => { runtime.update(settings()) })
   ctx.inject(['settings'], settingsCtx => {

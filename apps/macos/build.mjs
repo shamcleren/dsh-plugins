@@ -1,7 +1,7 @@
 /** Build the native shell around a locked official npm runtime. */
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildOptions, dshHomePlistEntry } from './build-options.mjs'
@@ -68,8 +68,16 @@ const output = await buildAppOutput(dist, async app => {
   let bytes
   try { bytes = await readFile(archive) } catch (error) { if (error.code !== 'ENOENT') throw error }
   if (bytes === undefined || createHash('sha256').update(bytes).digest('hex') !== nodeHash) {
-    await run('curl', ['-fL', 'https://nodejs.org/dist/v' + nodeVersion + '/' + archiveName + '.tar.gz', '-o', archive])
-    bytes = await readFile(archive)
+    const staged = archive + '.' + randomUUID() + '.tmp'
+    try {
+      await run('curl', ['--proto', '=https', '--proto-redir', '=https', '--tlsv1.2', '-fsSL', 'https://nodejs.org/dist/v' + nodeVersion + '/' + archiveName + '.tar.gz', '-o', staged])
+      bytes = await readFile(staged)
+      if (createHash('sha256').update(bytes).digest('hex') !== nodeHash) throw new Error('Node archive digest mismatch')
+      await rename(staged, archive)
+    } catch (error) {
+      await rm(staged, { force: true }).catch(() => {})
+      throw error
+    }
   }
   if (createHash('sha256').update(bytes).digest('hex') !== nodeHash) throw new Error('Node archive digest mismatch')
   await mkdir(join(resources, 'node'), { recursive: true })

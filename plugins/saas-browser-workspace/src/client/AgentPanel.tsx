@@ -1,5 +1,6 @@
 import { ApprovalCard } from './ApprovalCard.js'
 import { LiveBrowser } from './LiveBrowser.js'
+import { SiteManager } from './SiteManager.js'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ErrorBoundary, GenuiActionContext, GenuiBlock, type GenuiSpec } from '@changfenhuang/dsh-genui/embed'
 import type { AgentRemote, Question, PageObservation } from '../agent-contract.js'
@@ -57,7 +58,7 @@ function QueryResults({ observation, selectedId, canAct, select, t }: {
 
 export function AgentPanel(props: Props & { openBrowser: () => void }) {
   const { remote, sessionId, t, openBrowser } = props, { state, connection, retry } = useWorkspace(props)
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false), inFlight = useRef(false)
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [showSites, setShowSites] = useState(false), inFlight = useRef(false)
   const perform = async (method: string, extra: Record<string, unknown>) => {
     if (inFlight.current || connection !== 'connected') return
     inFlight.current = true; setBusy(true); setError('')
@@ -75,44 +76,61 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
   const action = (id: string) => { if (canAct && listing) void perform('select', { observationId: listing.id, recordId: id }) }
   const tabs = [...(listing ? ['queryResults'] as const : []), ...(hasPage ? ['details'] as const : []), ...(state?.executions.length ? ['results'] as const : [])]
   const status = state?.phase === 'ready' && state.agentRunning ? 'thinking' : state?.phase
+  const sites = state?.sites ?? []
   return <section className="saas-agent" aria-label={t('title')} aria-busy={busy}>
-    <header className="saas-agent-heading"><div><span className="saas-agent-eyebrow">{t('title')}</span><h2>{state?.siteName || t('title')}</h2></div><span className="saas-agent-badge">{t(state?.approvalEnabled ? 'approvalEnabled' : state?.executionEnabled ? 'protected' : 'readonly')}</span></header>
-    <div className="saas-agent-toolbar">
-      <span role="status" className={'saas-agent-status ' + status}><i />{status ? t(status) : t('loading')}</span>
+    <header className="saas-agent-heading">
+      <div><span className="saas-agent-eyebrow">{t('title')}</span><h2>{state?.siteName || t('title')}</h2></div>
       <div className="saas-agent-tools">
-        <button disabled={!state?.browserReady || connection !== 'connected' || busy || !!state.review}
-          onClick={() => { void perform(human ? 'resume' : 'takeover', { revision: state?.revision }) }}>{t(human ? 'resume' : 'takeover')}</button>
-        <button disabled={!state?.browserReady || connection !== 'connected'} onClick={openBrowser}>{t('browserExpand')} ↗</button>
+        <span className="saas-agent-badge">{t(state?.approvalEnabled ? 'approvalEnabled' : state?.executionEnabled ? 'protected' : 'readonly')}</span>
+        <button aria-pressed={showSites} onClick={() => setShowSites(current => !current)}>{t('sitesManage')}</button>
       </div>
-    </div>
+    </header>
+    {!showSites && sites.length > 1 && <div className="saas-site-switcher">
+      <select className="saas-site-select" aria-label={t('switchSite')} value={state?.siteId ?? ''} disabled={!canAct}
+        onChange={event => { if (event.target.value && event.target.value !== state?.siteId) void perform('selectSite', { siteId: event.target.value }) }}>
+        {sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+      </select>
+    </div>}
     {connection === 'disconnected' && <div className="saas-agent-notice" role="alert"><p>{t('disconnected')}</p><button onClick={retry}>{t('retry')}</button></div>}
-    {state && !state.configured && <p className="saas-agent-empty">{t('notConfigured')}</p>}
-    {state?.selected && <div className="saas-agent-selection"><span className="saas-agent-eyebrow">{t('currentSelection')}</span><strong>{state.selected.name}</strong><span>{state.selected.type} · {state.selected.version}</span></div>}
-    {!!state?.executionModes.length && <div className="saas-agent-actions">{state.executionModes.map(mode => <button key={mode} disabled={!canAct || !state.selected && !details} onClick={() => { void perform('execute', { mode }) }}>{t(mode)} →</button>)}{!state.selected && !details && <small>{t('selectFirst')}</small>}</div>}
-    {state?.blockedOrigin && <div className="saas-agent-notice" role="alert">{t('blocked')} <code>{state.blockedOrigin}</code><p>{t('notAuthorized')}</p></div>}
-    {(error || state?.error) && <p className="saas-agent-error" role="alert">{error || errorHint(state?.error, t)}</p>}
-    {state?.review && <ApprovalCard key={state.review.id} review={state.review} remote={remote} sessionId={sessionId} t={t}
-      disabled={busy || connection !== 'connected' || state.agentRunning || state.phase !== 'awaiting_approval'}
-      decide={approve => { void perform(approve ? 'approve' : 'cancelApproval', { approvalId: state.review!.id }) }} />}
-    {state?.operation === 'approval-cancelled' && <p role="status">{t('approvalCancelled')}</p>}
-    {login && <p className="saas-agent-caption">{t('loginHelp')}</p>}
-    {state?.question && <div className="saas-agent-prompt"><h3>{state.question.title}</h3><p className="saas-agent-caption">{t('requiredHelp')}</p><fieldset disabled={busy || state.phase !== 'awaiting_input' || connection !== 'connected'}><GenuiActionContext.Provider value={(name, payload) => {
-      if (name !== 'answer' || busy || state.phase !== 'awaiting_input') return
-      const fields = payload.fields && typeof payload.fields === 'object' ? payload.fields as Record<string, unknown> : {}
-      if (state.question!.fields.some(field => field.required && !String(fields[field.name] ?? '').trim())) { setError(t('requiredHelp')); return }
-      void perform('answer', { questionId: state.question!.id, answers: fields })
-    }}><ErrorBoundary><GenuiBlock key={state.question.id} spec={questionSpec(state.question, t)} stateKey={sessionId + ':' + state.question.id} animateEntrance={false} /></ErrorBoundary></GenuiActionContext.Provider>{state.question.fields.every(field => !field.required) && <button disabled={busy || state.phase !== 'awaiting_input'} onClick={() => { void perform('answer', { questionId: state.question!.id, answers: {} }) }}>{t('skipOptional')}</button>}</fieldset></div>}
-    {!tabs.length && state?.configured && state.phase !== 'human' && !state.question && !state.review && <div className="saas-agent-empty"><div>↗</div><p>{t(state.phase === 'queued' || state.phase === 'working' || state.agentRunning ? 'loadingRecords' : 'empty')}</p></div>}
-    {!!tabs.length && <>
-      <nav className="saas-agent-tabs" aria-label={t('title')}>
-        {tabs.map(kind => <button key={kind} disabled={busy || connection !== 'connected'} aria-pressed={view === kind} onClick={() => { void perform('view', { view: kind === 'queryResults' ? 'table' : kind }) }}>{t(kind)}</button>)}
-      </nav>
-      {listing && view === 'queryResults' && <QueryResults observation={listing} selectedId={state?.selectedId} canAct={canAct} select={action} t={t} />}
-      {view === 'details' && (state?.browserReady
-        ? <LiveBrowser {...props} human={human && !busy && connection === 'connected'} keyboard={login} fit={!login} />
-        : <p>{t('browserNotReady')}</p>)}
-      {view === 'results' && <div className="saas-agent-executions"><p className="saas-agent-caption">{t('replyNotice')}</p>{state?.executions.map(run => <article key={run.id}><header><h3>{t(run.mode)}</h3><span className={'saas-run-status ' + run.status}>{t(run.status)}</span></header><h4>{t('message')}</h4><p>{run.input}</p><h4>{t('response')}</h4><pre>{run.output || t(run.status === 'running' ? 'waitingResponse' : 'noResponse')}</pre>{run.error && <p role="alert">{t('executionError')}: {errorHint(run.error, t)}<small>{run.error}</small></p>}<footer>{new Date(run.startedAt).toLocaleString()} · {run.url}</footer></article>)}{!state?.executions.length && <p>{t('noExecutions')}</p>}</div>}
-      {view === 'queryResults' && <Source observation={listing} t={t} />}
+    {showSites ? <SiteManager sessionId={sessionId} remote={remote} t={t}
+      {...(state?.siteId ? { activeSiteId: state.siteId } : {})}
+      disabled={connection !== 'connected' || busy} onChanged={retry} onClose={() => setShowSites(false)} /> : <>
+      <div className="saas-agent-toolbar">
+        <span role="status" className={'saas-agent-status ' + status}><i />{status ? t(status) : t('loading')}</span>
+        <div className="saas-agent-tools">
+          <button disabled={!state?.browserReady || connection !== 'connected' || busy || !!state.review}
+            onClick={() => { void perform(human ? 'resume' : 'takeover', { revision: state?.revision }) }}>{t(human ? 'resume' : 'takeover')}</button>
+          <button disabled={!state?.browserReady || connection !== 'connected'} onClick={openBrowser}>{t('browserExpand')} ↗</button>
+        </div>
+      </div>
+      {state && !state.configured && <div className="saas-agent-empty"><p>{t('notConfigured')}</p><button className="saas-approve" disabled={connection !== 'connected'} onClick={() => setShowSites(true)}>{t('addSite')}</button></div>}
+      {state?.selected && <div className="saas-agent-selection"><span className="saas-agent-eyebrow">{t('currentSelection')}</span><strong>{state.selected.name}</strong><span>{state.selected.type} · {state.selected.version}</span></div>}
+      {!!state?.executionModes.length && <div className="saas-agent-actions">{state.executionModes.map(mode => <button key={mode} disabled={!canAct || !state.selected && !details} onClick={() => { void perform('execute', { mode }) }}>{t(mode)} →</button>)}{!state.selected && !details && <small>{t('selectFirst')}</small>}</div>}
+      {state?.blockedOrigin && <div className="saas-agent-notice" role="alert">{t('blocked')} <code>{state.blockedOrigin}</code><p>{t('notAuthorized')}</p></div>}
+      {(error || state?.error) && <p className="saas-agent-error" role="alert">{error || errorHint(state?.error, t)}</p>}
+      {state?.review && <ApprovalCard key={state.review.id} review={state.review} remote={remote} sessionId={sessionId} t={t}
+        disabled={busy || connection !== 'connected' || state.agentRunning || state.phase !== 'awaiting_approval'}
+        decide={approve => { void perform(approve ? 'approve' : 'cancelApproval', { approvalId: state.review!.id }) }} />}
+      {state?.operation === 'approval-cancelled' && <p role="status">{t('approvalCancelled')}</p>}
+      {login && <p className="saas-agent-caption">{t('loginHelp')}</p>}
+      {state?.question && <div className="saas-agent-prompt"><h3>{state.question.title}</h3><p className="saas-agent-caption">{t('requiredHelp')}</p><fieldset disabled={busy || state.phase !== 'awaiting_input' || connection !== 'connected'}><GenuiActionContext.Provider value={(name, payload) => {
+        if (name !== 'answer' || busy || state.phase !== 'awaiting_input') return
+        const fields = payload.fields && typeof payload.fields === 'object' ? payload.fields as Record<string, unknown> : {}
+        if (state.question!.fields.some(field => field.required && !String(fields[field.name] ?? '').trim())) { setError(t('requiredHelp')); return }
+        void perform('answer', { questionId: state.question!.id, answers: fields })
+      }}><ErrorBoundary><GenuiBlock key={state.question.id} spec={questionSpec(state.question, t)} stateKey={sessionId + ':' + state.question.id} animateEntrance={false} /></ErrorBoundary></GenuiActionContext.Provider>{state.question.fields.every(field => !field.required) && <button disabled={busy || state.phase !== 'awaiting_input'} onClick={() => { void perform('answer', { questionId: state.question!.id, answers: {} }) }}>{t('skipOptional')}</button>}</fieldset></div>}
+      {!tabs.length && state?.configured && state.phase !== 'human' && !state.question && !state.review && <div className="saas-agent-empty"><div>↗</div><p>{t(state.phase === 'queued' || state.phase === 'working' || state.agentRunning ? 'loadingRecords' : 'empty')}</p></div>}
+      {!!tabs.length && <>
+        <nav className="saas-agent-tabs" aria-label={t('title')}>
+          {tabs.map(kind => <button key={kind} disabled={busy || connection !== 'connected'} aria-pressed={view === kind} onClick={() => { void perform('view', { view: kind === 'queryResults' ? 'table' : kind }) }}>{t(kind)}</button>)}
+        </nav>
+        {listing && view === 'queryResults' && <QueryResults observation={listing} selectedId={state?.selectedId} canAct={canAct} select={action} t={t} />}
+        {view === 'details' && (state?.browserReady
+          ? <LiveBrowser {...props} human={human && !busy && connection === 'connected'} keyboard={login} fit={!login} />
+          : <p>{t('browserNotReady')}</p>)}
+        {view === 'results' && <div className="saas-agent-executions"><p className="saas-agent-caption">{t('replyNotice')}</p>{state?.executions.map(run => <article key={run.id}><header><h3>{t(run.mode)}</h3><span className={'saas-run-status ' + run.status}>{t(run.status)}</span></header><h4>{t('message')}</h4><p>{run.input}</p><h4>{t('response')}</h4><pre>{run.output || t(run.status === 'running' ? 'waitingResponse' : 'noResponse')}</pre>{run.error && <p role="alert">{t('executionError')}: {errorHint(run.error, t)}<small>{run.error}</small></p>}<footer>{new Date(run.startedAt).toLocaleString()} · {run.url}</footer></article>)}{!state?.executions.length && <p>{t('noExecutions')}</p>}</div>}
+        {view === 'queryResults' && <Source observation={listing} t={t} />}
+      </>}
     </>}
   </section>
 }

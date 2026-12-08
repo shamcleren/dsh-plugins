@@ -13,6 +13,7 @@ import { ComposerBusy } from './admission.js'
 import { SharePanel, panelCSS } from './panel.js'
 import { removeDraft } from './drafts.js'
 import { admitCurrent } from './current.js'
+import { AcceptedBatches } from './accepted.js'
 
 const namespace = 'desktop.share'
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -35,9 +36,10 @@ export function apply(ctx: Context): void {
   }, 'desktop-share: styles')
   let batches: SharedBatch[] = []
   let failed = false
+  let ackFailed = false
   let stopped = false
   let refreshing = false
-  const accepted = new Set<string>()
+  const accepted = new AcceptedBatches()
   const active = new Set<string>()
   const listeners = new Set<() => void>()
   const jobs = new Set<Promise<unknown>>()
@@ -49,8 +51,16 @@ export function apply(ctx: Context): void {
     if (stopped || refreshing) return
     refreshing = true
     try {
-      const next = parseBatches(await transport.postMessage({ action: 'list' })).filter(batch => !accepted.has(batch.id))
-      if (!stopped) { batches = next; failed = false; emit() }
+      const listed = parseBatches(await transport.postMessage({ action: 'list' }))
+      if (stopped) return
+      const listedIds = new Set(listed.map(batch => batch.id))
+      const reconciled = await accepted.reconcilePendingAcks(transport, listedIds, () => stopped)
+      if (!stopped) {
+        batches = listed.filter(batch => !accepted.has(batch.id))
+        failed = false
+        if (reconciled.remaining === 0) ackFailed = false
+        emit()
+      }
     } catch { if (!stopped) { failed = true; emit() } }
     finally { refreshing = false }
   }
@@ -64,6 +74,7 @@ export function apply(ctx: Context): void {
   function Panel() {
     const pending = useSyncExternalStore(subscribe, () => batches)
     const error = useSyncExternalStore(subscribe, () => failed)
+    const ackError = useSyncExternalStore(subscribe, () => ackFailed)
     const list = useSyncExternalStore(listener => ctx.sessions.list.subscribe(listener), () => ctx.sessions.list.getSnapshot())
     const uploads = useSyncExternalStore(listener => conversation.fileUploads.subscribe(listener), () => conversation.fileUploads.getSnapshot())
     const [notice, setNotice] = useState('')
@@ -79,7 +90,7 @@ export function apply(ctx: Context): void {
       return () => current.current?.abort()
     }, [sessionId])
     const add = async (batch: SharedBatch) => {
-      if (busy || active.size) return
+      if (busy || active.size || accepted.has(batch.id)) return
       setBusy(true); setNotice(''); active.add(batch.id)
       const abort = new AbortController(); current.current = abort; aborts.add(abort)
       try {
@@ -88,28 +99,29 @@ export function apply(ctx: Context): void {
           const scope = id ? ctx.sessions.scope(id) : undefined
           return id && scope ? { sessionId: id, actions: conversation.input.for(scope) } : undefined
         }, listener => ctx.uiSession.adapter.current.subscribe(listener))
-        accepted.add(batch.id); batches = batches.filter(item => item.id !== batch.id); emit()
-        try { await transport!.postMessage({ action: 'ack', batch: batch.id }) }
-        catch { if (!abort.signal.aborted) setNotice(t('ackError')) }
+        accepted.markAccepted(batch.id); batches = batches.filter(item => item.id !== batch.id); emit()
+        const acked = await accepted.acknowledge(transport!, batch.id)
+        if (!acked && !stopped) { ackFailed = true; emit() }
       } catch (error) { if (!abort.signal.aborted) setNotice(t(error instanceof ComposerBusy ? 'busy' : 'error')) }
       finally { aborts.delete(abort); active.delete(batch.id); if (!abort.signal.aborted) setBusy(false) }
     }
     const dismiss = async (batch: SharedBatch) => {
-      if (busy || active.size) return
+      if (busy || active.size || accepted.has(batch.id)) return
       setBusy(true); active.add(batch.id)
       try {
         // The existing native acknowledgement archives the batch; originals remain recoverable.
         await transport!.postMessage({ action: 'ack', batch: batch.id })
-        accepted.add(batch.id); batches = batches.filter(item => item.id !== batch.id); emit()
+        accepted.markAcknowledged(batch.id); batches = batches.filter(item => item.id !== batch.id); emit()
       } catch { if (!stopped) setNotice(t('dismissError')) }
       finally { active.delete(batch.id); if (!stopped) setBusy(false) }
     }
     const attachments = conversation.resolveDraftAttachments(input?.attachmentIds ?? [])
     const locked = !input || input.phase === 'adjudicating' || input.phase === 'submitting'
-    if (!pending.length && !attachments.length && !notice && !error) return null
+    if (!pending.length && !attachments.length && !notice && !error && !ackError) return null
     return createElement(SharePanel, {
       t, pending, drafts: attachments.map(file => ({ id: file.id, name: file.file.name, status: uploads[file.id]?.status })),
-      currentTitle: sessionId ? list.byId[sessionId]?.displayTitle ?? sessionId : undefined, busy, locked, notice: notice || (error ? t('error') : ''),
+      currentTitle: sessionId ? list.byId[sessionId]?.displayTitle ?? sessionId : undefined, busy, locked,
+      notice: notice || (error ? t('error') : ackError ? t('ackError') : ''),
       onAdd: batch => { void track(add(batch)) },
       onDismiss: batch => { void track(dismiss(batch)) },
       onRemove: value => {
@@ -125,7 +137,7 @@ export function apply(ctx: Context): void {
       },
       onRefresh: () => { void track(refresh().catch(() => { if (!stopped) setNotice(t('error')) })) },
       onReveal: () => { void track(transport!.postMessage({ action: 'reveal' }).catch(() => { if (!stopped) setNotice(t('error')) })) },
-      onClearNotice: () => { setNotice(''); failed = false; emit() },
+      onClearNotice: () => { setNotice(''); failed = false; ackFailed = false; emit() },
     })
   }
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'desktop-share', locale: namespace }, Panel))

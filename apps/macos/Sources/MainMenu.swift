@@ -1,14 +1,52 @@
 import AppKit
 
 enum MainMenu {
-  static func install(for application: NSApplication, quitTarget: ApplicationQuitTarget) {
+  static func install(
+    for application: NSApplication,
+    quitTarget: ApplicationQuitTarget,
+    viewTarget: ApplicationViewTarget? = nil
+  ) {
     let mainMenu = NSMenu()
     mainMenu.addItem(applicationMenu(quitTarget: quitTarget))
+    mainMenu.addItem(fileMenu())
     mainMenu.addItem(editMenu())
+    mainMenu.addItem(viewMenu(target: viewTarget))
     let window = windowMenu()
     mainMenu.addItem(window)
     application.mainMenu = mainMenu
     application.windowsMenu = window.submenu
+  }
+
+  private static func fileMenu() -> NSMenuItem {
+    let root = NSMenuItem()
+    let menu = NSMenu(title: "File")
+    root.submenu = menu
+    menu.addItem(
+      withTitle: "Close Window",
+      action: #selector(NSWindow.performClose(_:)),
+      keyEquivalent: "w"
+    )
+    return root
+  }
+
+  private static func viewMenu(target: ApplicationViewTarget?) -> NSMenuItem {
+    let root = NSMenuItem()
+    let menu = NSMenu(title: "View")
+    root.submenu = menu
+    let reload = menu.addItem(
+      withTitle: "Reload Page",
+      action: #selector(ApplicationViewTarget.reloadPage(_:)),
+      keyEquivalent: "r"
+    )
+    reload.target = target
+    let restart = menu.addItem(
+      withTitle: "Restart Host",
+      action: #selector(ApplicationViewTarget.restartHost(_:)),
+      keyEquivalent: "r"
+    )
+    restart.keyEquivalentModifierMask = [.command, .shift]
+    restart.target = target
+    return root
   }
 
   private static func applicationMenu(quitTarget: ApplicationQuitTarget) -> NSMenuItem {
@@ -108,6 +146,11 @@ enum MainMenu {
 
 @MainActor @objc protocol ApplicationQuitTarget: AnyObject {
   func quitApplication(_ sender: Any?)
+}
+
+@MainActor @objc protocol ApplicationViewTarget: AnyObject {
+  func reloadPage(_ sender: Any?)
+  func restartHost(_ sender: Any?)
 }
 
 @objc private protocol UndoResponder {

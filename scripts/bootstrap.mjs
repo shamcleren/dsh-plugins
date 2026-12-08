@@ -150,7 +150,7 @@ export async function bootstrap({ directory, desktop, marketplace, dshHome, rebu
     const commandLauncher = join(root, 'bin/dsh')
     const runtime = join(root, 'runtime')
     const privateNode = join(root, 'node/bin/node')
-    let nodeExecutable = process.execPath
+    let nodeExecutable = await stableSystemNode(process.execPath)
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|SECRET|TOKEN|PASSWORD|^NODE_OPTIONS$|^NODE_PATH$/i.test(key)))
     Object.assign(env, buildEnvironment, { DSH_HOME: expected.dshHome, DSH_AGENTS_HOME: join(root, 'agents'),
       PATH: dirname(nodeExecutable) + ':' + join(runtime, 'node_modules/.bin') + ':' + (process.env.PATH ?? ''), npm_config_cache: join(root, 'cache'),
@@ -195,7 +195,7 @@ export async function bootstrap({ directory, desktop, marketplace, dshHome, rebu
       for (const name of runtimeFiles) await cp(join(repo, 'runtime', name), join(runtime, name))
       const steps = 1 + Number(marketplace) + Number(desktop)
       log('1/' + steps + ' Installing official @deepseek-ai/dsh@' + release.dshVersion + ' from npm…')
-      await execute('npm', ['exec', '--yes', '--registry=https://registry.npmjs.org/', '--package=pnpm@' + release.pnpmVersion,
+      await execute('npm', ['exec', '--yes', '--ignore-scripts', '--registry=https://registry.npmjs.org/', '--package=pnpm@' + release.pnpmVersion,
         '--', 'pnpm', 'install', '--frozen-lockfile', '--ignore-scripts', '--prod'], { cwd: runtime, env })
       await execute(nodeExecutable, [cli, '--version'], { cwd: runtime, env })
       profileUpdate = await prepareHomeProfile({ root, home: expected.dshHome, repo, runtime, release, nodeExecutable, env, execute, log, marketplace })
@@ -218,7 +218,7 @@ export async function bootstrap({ directory, desktop, marketplace, dshHome, rebu
       log('Ready. No account credentials were configured and no bot was enabled.')
       log('DSH configuration and data: ' + expected.dshHome)
       log('Start: ' + shellQuote(commandLauncher) + ' web --host 127.0.0.1 --port 3080')
-      if (marketplace) log('Optional: open Settings → Plugins → Remote marketplace to connect a Gongfeng source. DSH and its native plugin UI remain available without it.')
+      if (marketplace) log('Optional: open Plugins → Git Repository Marketplace to configure a trusted Git source. DSH and its native plugin UI remain available without it.')
       await publishUserDhp({ launcher: join(root, 'bin/dhp'), userHome, pathEnv, log })
       return { root, launcher, reused: false }
     } catch (error) {
@@ -232,6 +232,17 @@ export async function bootstrap({ directory, desktop, marketplace, dshHome, rebu
 
 function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
+}
+
+/** Prefer a stable Homebrew/system symlink over a versioned Cellar path that breaks on brew upgrade. */
+async function stableSystemNode(execPath) {
+  if (!execPath.includes('/Cellar/node/')) return execPath
+  for (const candidate of ['/opt/homebrew/bin/node', '/usr/local/bin/node']) {
+    try {
+      if (await realpath(candidate) === await realpath(execPath)) return candidate
+    } catch {}
+  }
+  return execPath
 }
 
 async function reportApp(root, log) {

@@ -1,4 +1,4 @@
-/** Validation for Gongfeng repository file metadata used by raw downloads. */
+/** Validation for self-hosted GitLab / Git API v3 repository file metadata used by raw downloads. */
 
 import { z } from 'zod'
 
@@ -14,7 +14,7 @@ export interface RepositoryFilePointer {
 }
 
 /**
- * Parse one Gongfeng repository-file response with an explicit byte bound.
+ * Parse one Git API v3 repository-file response with an explicit byte bound.
  * @param output Raw JSON response bytes.
  * @param maxBytes Maximum raw file bytes.
  * @returns A validated raw-file pointer.

@@ -133,7 +133,8 @@ export const css = `
 .security-workbench .step-dot{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;border:1px solid currentColor;font-size:11px;line-height:1}
 .security-workbench .stepper li.done .step-dot{border-color:#26946a;background:#26946a;color:#fff}
 .security-workbench .step-hint{margin:0 0 12px}
-.security-workbench .quick-select{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px}.security-workbench .quick-select button{min-height:32px;padding:5px 12px;font-size:13px}
+.security-workbench .quick-select{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px}.security-workbench .quick-select button{min-height:32px;padding:5px 12px;font-size:13px;max-width:100%;overflow-wrap:anywhere}.security-workbench .quick-select button[aria-pressed=true]{border-color:var(--scan-accent);background:color-mix(in srgb,var(--scan-accent) 10%,var(--scan-surface));color:var(--scan-accent)}
+.security-workbench .integration-picker{display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px;border:1px solid var(--scan-border);border-radius:10px;background:var(--scan-bg)}.security-workbench .integration-label{font-weight:550;font-size:13px}.security-workbench .im-notify-fields{margin-top:12px}
 .security-workbench .finding-picker summary,.security-workbench .comparison summary{font-weight:600;padding:8px 0}
 .security-workbench .finding-picker .search{max-width:none;margin:12px 0}.security-workbench .finding-list{max-height:320px;overflow:auto;overscroll-behavior:contain}
 .security-workbench .repair-delivery{margin:16px 0;padding:16px;border:1px solid var(--scan-border);border-radius:10px;overflow-wrap:anywhere}.security-workbench .repair-delivery select{display:block;max-width:100%;margin-top:6px}

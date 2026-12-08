@@ -196,6 +196,13 @@ export interface ChannelApprovalAnswer {
   actorRef: string
 }
 
+export interface WeComRecentTarget {
+  conversationId: string
+  conversationKey: string
+  chatType: 'single' | 'group'
+  lastSeenAt: number
+}
+
 interface TurnWaitOptions {
   baselineSeq: number
   promptRpcId: string
@@ -283,6 +290,7 @@ export class WeComConversationRouter {
   private readonly pendingQuestions = new Map<string, PendingQuestion>()
   private readonly settledCards = new SettledCardStore()
   private readonly turnAborts = new Set<AbortController>()
+  private readonly recentTargets = new Map<string, WeComRecentTarget>()
   private muxAbort: AbortController | undefined
   private muxTask: Promise<void> | undefined
   private muxFailure: Error | undefined
@@ -372,6 +380,7 @@ export class WeComConversationRouter {
     this.admissions.clear()
     this.sessionStates.clear()
     this.activeTurns.clear()
+    this.recentTargets.clear()
     this.turnAborts.clear()
     this.muxAbort = undefined
     this.muxTask = undefined
@@ -393,6 +402,57 @@ export class WeComConversationRouter {
 
   ownsSession(sessionId: string): boolean {
     return this.activeTurns.has(sessionId)
+  }
+
+  /** Recent authorized chats observed on this active Bot, newest first. */
+  recentChatTargets(sessionId?: string): WeComRecentTarget[] {
+    const all = [...this.recentTargets.values()].reverse()
+    if (sessionId === undefined) return all
+    const bound = this.boundConversationId(sessionId)
+    if (sessionId.startsWith('session-wecom-')) {
+      return bound === undefined ? [] : all.filter(target => target.conversationId === bound)
+    }
+    return bound === undefined ? all : all.filter(target => target.conversationId === bound)
+  }
+
+  /** Send a proactive markdown notification to an observed WeCom chat target. */
+  async sendNotification(conversationId: string, text: string, signal?: AbortSignal): Promise<{ receiptId: string }> {
+    if (this.stopping) throw new Error('disconnected')
+    signal?.throwIfAborted()
+    let lastReqId: string | undefined
+    for (const part of splitReply(text, MAX_MARKDOWN_BYTES)) {
+      if (this.stopping) throw new Error('disconnected')
+      signal?.throwIfAborted()
+      const frame = await this.replies.sendMessage(conversationId, {
+        msgtype: 'markdown',
+        markdown: { content: part },
+      })
+      const reqId = frame?.headers?.req_id
+      if (typeof reqId === 'string' && reqId.length > 0) lastReqId = reqId
+    }
+    return { receiptId: lastReqId ?? `wecom-${randomUUID()}` }
+  }
+
+  private boundConversationId(sessionId: string): string | undefined {
+    for (const target of this.recentTargets.values()) {
+      const bound = this.runtime.bindings.current(target.conversationKey, `session-wecom-${target.conversationKey}`)
+      if (bound === sessionId) return target.conversationId
+    }
+    return undefined
+  }
+
+  private rememberTarget(message: WeComInboundText, conversationKey: string): void {
+    this.recentTargets.delete(message.conversationId)
+    this.recentTargets.set(message.conversationId, {
+      conversationId: message.conversationId,
+      conversationKey,
+      chatType: message.chatType,
+      lastSeenAt: Date.now(),
+    })
+    if (this.recentTargets.size > 256) {
+      const oldest = this.recentTargets.keys().next().value
+      if (oldest !== undefined) this.recentTargets.delete(oldest)
+    }
   }
 
   /** Offer one DSH approval only when its agent turn is currently owned by this channel. */
@@ -645,6 +705,7 @@ export class WeComConversationRouter {
       return
     }
     const conversationKey = conversationKeyFor(message)
+    this.rememberTarget(message, conversationKey)
     if (await this.handleApprovalCommand(message, conversationKey, frame)) return
     if (await this.handleQuestionCommand(message, conversationKey, frame)) return
     const previous = this.admissions.get(conversationKey) ?? Promise.resolve()

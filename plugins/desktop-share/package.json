@@ -1,6 +1,6 @@
 {
   "name": "@shamcleren/dsh-desktop-share",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Receive macOS shared files into a DeepSeek Harness conversation draft",
   "type": "module",
   "license": "MIT",
@@ -16,7 +16,8 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -38,7 +39,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsdown --config tsdown.client.config.ts",
+    "build": "rm -rf lib && tsc -p tsconfig.build.json && tsdown --config tsdown.client.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

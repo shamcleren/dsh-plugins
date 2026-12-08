@@ -35,7 +35,8 @@ export async function doctor({ directory = defaultDirectory(), repo = repository
   add('Installation', state.status === 'ready', root + ' (' + state.status + ')')
   add('Data directory', true, home)
   for (const [label, path] of [['Installer lock', join(root, '.bootstrap.lock')], ['Runtime transaction', join(root, '.update-transaction.json')],
-    ['Shared-home lock', join(home, '.dhp-install.lock')], ['Profile transaction', join(home, '.dhp-profile-update.json')]]) {
+    ['Shared-home lock', join(home, '.dhp-install.lock')], ['Profile transaction', join(home, '.dhp-profile-update.json')],
+    ['Plugin lock', join(home, 'profiles/web/.local-plugin.lock')]]) {
     const present = await optional(path)
     const lock = present && path.endsWith('.lock') ? await inspectInstallerLock(path) : undefined
     add(label, !present, !present ? 'clear' : lock?.status === 'dead'

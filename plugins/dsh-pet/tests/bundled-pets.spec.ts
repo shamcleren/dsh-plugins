@@ -13,7 +13,7 @@ afterEach(async () => {
 })
 
 describe('bundled pet packs', () => {
-  it('copies and validates every built-in pet', async () => {
+  it('bundles only the slim maltese starter pack', async () => {
     const target = await mkdtemp(join(tmpdir(), 'dsh-pet-bundled-'))
     temporaryDirectories.push(target)
 
@@ -23,12 +23,31 @@ describe('bundled pet packs', () => {
     expect(Object.fromEntries(
       result.packs.map(pack => [pack.id, pack.spriteVersionNumber ?? 1]),
     )).toEqual({
-      xiaobai: 2,
-      'xiaobai-no-wave': 2,
       maltese: 2,
-      'pikachu-local': 1,
-      xiaohuang_webp: 1,
     })
+  })
+
+  it('loads external custom pet packs alongside the bundled starter pack', async () => {
+    const externalSource = await mkdtemp(join(tmpdir(), 'dsh-pet-external-'))
+    const target = await mkdtemp(join(tmpdir(), 'dsh-pet-target-'))
+    temporaryDirectories.push(externalSource, target)
+
+    // Create a valid custom v2 pack in the external source directory.
+    await cp(join(bundledPacksDir, 'maltese'), join(externalSource, 'custom-pup'), { recursive: true })
+    const manifestFile = join(externalSource, 'custom-pup', 'pet.json')
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8')) as Record<string, unknown>
+    manifest.id = 'custom-pup'
+    manifest.displayName = 'Custom Pup'
+    await writeFile(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+
+    const bundled = await syncPacks(bundledPacksDir, target)
+    expect(bundled.errors).toEqual([])
+    expect(bundled.packs.map(pack => pack.id)).toEqual(['maltese'])
+
+    const imported = await syncPacks(externalSource, target, { missingSourceIsError: false })
+    expect(imported.errors).toEqual([])
+    expect(imported.packs.map(pack => pack.id).sort()).toEqual(['custom-pup', 'maltese'])
+    expect(imported.packs.find(pack => pack.id === 'custom-pup')?.displayName).toBe('Custom Pup')
   })
 
   it('treats a missing optional import directory as empty', async () => {
@@ -44,7 +63,7 @@ describe('bundled pet packs', () => {
     const source = await mkdtemp(join(tmpdir(), 'dsh-pet-source-'))
     const target = await mkdtemp(join(tmpdir(), 'dsh-pet-target-'))
     temporaryDirectories.push(source, target)
-    await cp(join(bundledPacksDir, 'xiaobai'), join(source, 'legacy'), { recursive: true })
+    await cp(join(bundledPacksDir, 'maltese'), join(source, 'legacy'), { recursive: true })
     const manifestFile = join(source, 'legacy', 'pet.json')
     const manifest = JSON.parse(await readFile(manifestFile, 'utf8')) as Record<string, unknown>
     manifest.id = 'langma'
@@ -58,27 +77,27 @@ describe('bundled pet packs', () => {
   it('retires only an unchanged legacy bundled pack', async () => {
     const target = await mkdtemp(join(tmpdir(), 'dsh-pet-migration-'))
     temporaryDirectories.push(target)
-    await cp(join(bundledPacksDir, 'xiaobai'), join(target, 'langma'), { recursive: true })
+    await cp(join(bundledPacksDir, 'maltese'), join(target, 'langma'), { recursive: true })
     const manifestFile = join(target, 'langma', 'pet.json')
     const manifest = JSON.parse(await readFile(manifestFile, 'utf8')) as Record<string, unknown>
     manifest.id = 'langma'
     await writeFile(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
 
-    expect(await retireBundledAlias(target, 'langma', join(bundledPacksDir, 'xiaobai'))).toBe(true)
+    expect(await retireBundledAlias(target, 'langma', join(bundledPacksDir, 'maltese'))).toBe(true)
     expect((await syncPacks(bundledPacksDir, target)).packs.map(pack => pack.id)).not.toContain('langma')
   })
 
   it('preserves a user-modified legacy pack during migration', async () => {
     const target = await mkdtemp(join(tmpdir(), 'dsh-pet-migration-'))
     temporaryDirectories.push(target)
-    await cp(join(bundledPacksDir, 'xiaobai'), join(target, 'langma'), { recursive: true })
+    await cp(join(bundledPacksDir, 'maltese'), join(target, 'langma'), { recursive: true })
     const manifestFile = join(target, 'langma', 'pet.json')
     const manifest = JSON.parse(await readFile(manifestFile, 'utf8')) as Record<string, unknown>
     manifest.id = 'langma'
     await writeFile(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
     await writeFile(join(target, 'langma', 'spritesheet.webp'), Buffer.from('modified'), 'utf8')
 
-    expect(await retireBundledAlias(target, 'langma', join(bundledPacksDir, 'xiaobai'))).toBe(false)
+    expect(await retireBundledAlias(target, 'langma', join(bundledPacksDir, 'maltese'))).toBe(false)
     expect(await readFile(manifestFile, 'utf8')).toContain('langma')
   })
 })

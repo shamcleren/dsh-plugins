@@ -19,10 +19,11 @@ import { z } from 'zod'
 import { runAgentReview, type AgentReviewOptions } from './agent.js'
 import { audit, loadSuppressions, type AuditOptions } from './workflow.js'
 import { addSuppressions, readSuppressions, removeSuppression, suppressionFor, SuppressionError } from './suppressions.js'
-import { stageReportDeletion, exitCode, listReports, readReport, renderReport, reportFile, reviewReport, writeReport, type Finding } from './report.js'
+import { stageReportDeletion, exitCode, listReports, readReport, renderReport, reportFile, reviewReport, writeReport, type Finding, type Report } from './report.js'
 import { manageHook, AuditQueue } from './hooks.js'
 import { validateRepositoryUrl, inside } from './repository.js'
-import { RepairRequestSchema, type ReportActions, HookRequestSchema, RunSchema, SettingsSchema, TaskConfigSchema, TaskSchema, type Task, type TaskConfig, type Run, type ScanSettings, type UiState, type HookRequest, type ModelCatalog, type Suppression } from './ui-contract.js'
+import { countFindingSeverities, formatImNotification, shouldNotifyIm, type OptionalGitHubWorkspaceService, type OptionalIMNotifyService } from './integrations.js'
+import { IMTargetSchema, ManagedRepositorySchema, RepairRequestSchema, type IMTarget, type IntegrationsState, type ManagedRepository, type ReportActions, HookRequestSchema, RunSchema, SettingsSchema, TaskConfigSchema, TaskSchema, type Task, type TaskConfig, type Run, type ScanSettings, type UiState, type HookRequest, type ModelCatalog, type Suppression } from './ui-contract.js'
 
 export class TaskError extends Error { constructor(readonly code: string) { super(code) } }
 const acquireTaskLock = (root: string): Promise<FileHandle> => acquirePidLock(join(root, '.tasks.lock'), join(root, '.tasks-recovery.lock'), () => new TaskError('task-store-locked'))
@@ -30,6 +31,8 @@ const StoreSchema = z.object({ owner: z.literal('dsh-security-tasks-v1'), tasks:
 type Store = z.infer<typeof StoreSchema>
 interface Options {
   models?(): Promise<ModelCatalog>
+  imNotify?(): OptionalIMNotifyService | undefined
+  githubWorkspace?(): OptionalGitHubWorkspaceService | undefined
   reportLink?(id: string): string | undefined
   session?(): ScanSession | undefined
   toolchains?: Toolchains
@@ -110,6 +113,48 @@ export class SecurityTasks {
   async models(): Promise<ModelCatalog> {
     this.assertOpen()
     return this.options.models ? this.options.models() : { models: [], partial: true }
+  }
+  async listIntegrations(): Promise<IntegrationsState> {
+    this.assertOpen()
+    const imService = this.options.imNotify?.()
+    let targets: IMTarget[] = []
+    if (imService) {
+      try {
+        const raw = imService.listTargets()
+        if (Array.isArray(raw)) {
+          targets = raw.slice(0, 200).flatMap(item => {
+            const parsed = IMTargetSchema.safeParse(item)
+            return parsed.success ? [parsed.data] : []
+          })
+        }
+      } catch {
+        this.options.log(new TaskError('im-notify-unavailable'))
+      }
+    }
+    const ghService = this.options.githubWorkspace?.()
+    let repositories: ManagedRepository[] = []
+    if (ghService) {
+      const operation = Promise.resolve().then(() => ghService.listManagedRepositories())
+      this.ownedOperations.add(operation)
+      try {
+        const raw = await operation
+        if (Array.isArray(raw)) {
+          repositories = raw.slice(0, 200).flatMap(item => {
+            const parsed = ManagedRepositorySchema.safeParse(item)
+            if (!parsed.success || !isAbsolute(parsed.data.localPath) || /[\x00-\x1f]/u.test(parsed.data.localPath)) return []
+            return [parsed.data]
+          })
+        }
+      } catch {
+        this.options.log(new TaskError('github-workspace-unavailable'))
+      } finally {
+        this.ownedOperations.delete(operation)
+      }
+    }
+    return structuredClone({
+      imNotify: { available: Boolean(imService), targets },
+      githubWorkspace: { available: Boolean(ghService), repositories },
+    })
   }
   async state(): Promise<UiState> {
     await this.tail
@@ -463,6 +508,7 @@ export class SecurityTasks {
       if (!claimed) { this.abort = undefined; this.runningId = undefined; continue }
       const draftRoot = join(this.options.root, '.runs', id), finalReportId = randomUUID()
       this.publishingReports.add(finalReportId)
+      let finalReport: Report | undefined
       try {
         controller.signal.throwIfAborted()
         if (config.syncSession && !config.agent.enabled) {
@@ -537,14 +583,16 @@ export class SecurityTasks {
           this.publishingReports.add(result.report.id)
           result = { ...result, ...await writeReport(settings.reportDirectory, result.report) }
         }
-        const finalReport = result.report
-        await this.mutate(() => { const run = this.data.runs.find(run => run.id === id)!; Object.assign(run, { status: controller.signal.aborted ? run.error === 'host-restarted' ? 'interrupted' : 'cancelled' : finalReport.engines.some(engine => engine.name !== 'http' && ['failed', 'unavailable'].includes(engine.status)) || (finalReport.agent && (finalReport.agent.nativeEnd ? finalReport.agent.nativeEnd !== 'completed' : finalReport.agent.status !== 'completed')) ? 'failed' : 'succeeded', phase: 'finished', finishedAt: new Date().toISOString(), reportId: finalReport.id, reportRoot: settings.reportDirectory, findings: finalReport.findings.length, coverage: exitCode(finalReport) === 2 ? 'partial' : 'complete', resultSummary: { confirmed: finalReport.findings.filter(item => item.status === 'confirmed').length, pending: finalReport.findings.filter(item => item.status === 'needs-review').length, dismissed: finalReport.findings.filter(item => item.status === 'dismissed').length, ...(finalReport.baseline?.comparable ? { added: finalReport.findings.filter(item => item.change === 'new' && item.status !== 'dismissed').length } : {}) } }) })
+        finalReport = result.report
+        const publishedReport = finalReport
+        await this.mutate(() => { const run = this.data.runs.find(run => run.id === id)!; Object.assign(run, { status: controller.signal.aborted ? run.error === 'host-restarted' ? 'interrupted' : 'cancelled' : publishedReport.engines.some(engine => engine.name !== 'http' && ['failed', 'unavailable'].includes(engine.status)) || (publishedReport.agent && (publishedReport.agent.nativeEnd ? publishedReport.agent.nativeEnd !== 'completed' : publishedReport.agent.status !== 'completed')) ? 'failed' : 'succeeded', phase: 'finished', finishedAt: new Date().toISOString(), reportId: publishedReport.id, reportRoot: settings.reportDirectory, findings: publishedReport.findings.length, coverage: exitCode(publishedReport) === 2 ? 'partial' : 'complete', resultSummary: { confirmed: publishedReport.findings.filter(item => item.status === 'confirmed').length, pending: publishedReport.findings.filter(item => item.status === 'needs-review').length, dismissed: publishedReport.findings.filter(item => item.status === 'dismissed').length, ...(publishedReport.baseline?.comparable ? { added: publishedReport.findings.filter(item => item.change === 'new' && item.status !== 'dismissed').length } : {}) } }) })
       } catch (error) {
         if (!controller.signal.aborted) this.options.log(error)
         await this.mutate(() => { const run = this.data.runs.find(run => run.id === id)!; Object.assign(run, { status: controller.signal.aborted ? run.error === 'host-restarted' ? 'interrupted' : 'cancelled' : 'failed', phase: 'finished', finishedAt: new Date().toISOString(), error: controller.signal.aborted ? run.error ?? 'cancelled' : 'scan-failed' }) })
       } finally {
         await rm(draftRoot, { recursive: true, force: true }).catch(error => this.options.log(error))
         await this.publishSession(id)
+        await this.notifyIm(id, finalReport)
         this.publishingReports.clear()
         this.abort = undefined; this.runningId = undefined
         if (this.dirtyTasks.delete(next.taskId) && !this.closing) this.queue.enqueue(next.taskId)
@@ -570,6 +618,29 @@ export class SecurityTasks {
       if (!mirror) throw new Error('scan-session-unavailable')
       for (const sessionId of ids) await mirror.publish(sessionId, structuredClone(run))
     } catch { await this.mutate(() => { this.data.runs.find(run => run.id === id)!.sessionWarning = true }) }
+  }
+  /** Optional IM notification on terminal completion/failure; strictly non-fatal and read-only. */
+  private async notifyIm(id: string, report: Report | undefined): Promise<void> {
+    const run = this.data.runs.find(item => item.id === id)
+    if (!run) return
+    const snapshot = structuredClone(run), policy = snapshot.config.notifyIm
+    if (!policy?.enabled) return
+    const counts = report ? countFindingSeverities(report.findings) : undefined
+    if (!shouldNotifyIm(snapshot, counts ?? { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, policy)) return
+    const service = this.options.imNotify?.()
+    if (!service) return
+    const targetId = policy.targetId?.trim() || undefined
+    try {
+      const response = await service.send({
+        text: formatImNotification(snapshot, counts),
+        ...(targetId ? { targetId } : {}),
+        idempotencyKey: 'security-scan:' + snapshot.id,
+        source: 'security-scan',
+      })
+      if (!response?.ok) this.options.log(new TaskError('im-notify-failed'))
+    } catch {
+      this.options.log(new TaskError('im-notify-failed'))
+    }
   }
 
   async cancel(id: string, reason: 'cancelled' | 'host-restarted' = 'cancelled'): Promise<void> {

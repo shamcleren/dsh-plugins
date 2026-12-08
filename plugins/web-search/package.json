@@ -1,6 +1,6 @@
 {
   "name": "@shamcleren/dsh-web-search",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "description": "Free, keyless Exa web search through the official DSH MCP client",
   "type": "module",
   "main": "lib/index.js",
@@ -26,7 +26,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "rm -rf lib && tsc -p tsconfig.build.json",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:live": "node scripts/smoke.mjs"

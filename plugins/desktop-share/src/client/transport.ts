@@ -4,6 +4,36 @@ export interface ShareTransport { postMessage(body: Record<string, unknown>): Pr
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const maxBytes = 50 * 1024 * 1024
 
+const MIME_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
+  ['png', 'image/png'],
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['gif', 'image/gif'],
+  ['webp', 'image/webp'],
+  ['svg', 'image/svg+xml'],
+  ['zip', 'application/zip'],
+  ['txt', 'text/plain'],
+  ['pdf', 'application/pdf'],
+  ['md', 'text/markdown'],
+  ['markdown', 'text/markdown'],
+  ['json', 'application/json'],
+  ['csv', 'text/csv'],
+  ['yaml', 'application/yaml'],
+  ['yml', 'application/yaml'],
+  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+  ['html', 'text/html'],
+  ['xml', 'application/xml'],
+])
+
+export function mimeTypeForFilename(name: string): string {
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0 || dot === name.length - 1) return 'application/octet-stream'
+  const extension = name.slice(dot + 1).toLowerCase()
+  return MIME_BY_EXTENSION.get(extension) ?? 'application/octet-stream'
+}
+
 export function parseBatches(value: unknown): SharedBatch[] {
   if (!Array.isArray(value) || value.length > 100) throw new Error('invalid-share')
   return value.map((batch: unknown) => {
@@ -33,9 +63,7 @@ export async function receiveFiles(transport: ShareTransport, batch: SharedBatch
       chunks.push(Uint8Array.from(raw, char => char.charCodeAt(0)))
       offset += raw.length
     }
-    const extension = file.name.split('.').at(-1)?.toLowerCase()
-    const mime: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', zip: 'application/zip', txt: 'text/plain' }
-    files.push(new File(chunks, file.name, { type: mime[extension ?? ''] ?? 'application/octet-stream' }))
+    files.push(new File(chunks, file.name, { type: mimeTypeForFilename(file.name) }))
   }
   signal.throwIfAborted()
   return files

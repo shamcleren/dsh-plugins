@@ -1,18 +1,26 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import { releaseArtifact } from '../plugins.mjs'
 
-test('the catalog client factory mounts a localized GitHub workspace page using the public bundle slot', async () => {
+test('the catalog client factory mounts a localized GitHub workspace page using the public bundle slot', async t => {
   const repo = fileURLToPath(new URL('../../', import.meta.url))
   const entry = JSON.parse(await readFile(join(repo, 'marketplace.json'), 'utf8')).plugins.find(entry => entry.id === 'github-workspace')
-  await releaseArtifact(repo, entry)
-  const client = execFileSync('tar', ['-xOf', join(repo, entry.artifact.path), 'package/lib/client.js'], { encoding: 'utf8' })
+  const bytes = await releaseArtifact(repo, entry)
+  let archive = entry.artifact.path ? join(repo, entry.artifact.path) : undefined
+  if (!archive) {
+    const scratch = await mkdtemp(join(tmpdir(), 'dsh-ghw-release-'))
+    t.after(() => rm(scratch, { recursive: true, force: true }))
+    archive = join(scratch, 'github-workspace.tgz')
+    await writeFile(archive, bytes)
+  }
+  const client = execFileSync('tar', ['-xOf', archive, 'package/lib/client.js'], { encoding: 'utf8' })
   const require = createRequire(join(repo, 'plugins/github-workspace/package.json'))
   let plugin, render, registered
   runInNewContext(client, { window: { __ModuleLoader__: { load(module) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFile, readdir } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
@@ -25,25 +26,35 @@ for (const folder of await readdir(join(repo, 'plugins'), { withFileTypes: true 
     assert.equal(entry.version, source.version, source.name + ': unpublished source version')
     assert.equal(entry.sourceDigest, await pluginSourceDigest(join(repo, 'plugins', folder.name), repo, entry.sourceLock), source.name + ': sources changed after packing')
     assert.equal(source.engines?.dsh, runtime, source.name + ': official compatibility declaration')
-    await releaseArtifact(repo, entry)
-    const tarball = join(repo, entry.artifact.path)
-    const packed = JSON.parse(execFileSync('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' }))
-    for (const key of ['exports', 'dependencies', 'peerDependencies', 'engines', 'dsh', 'bin', 'files']) {
-      assert.deepEqual(packed[key], source[key], source.name + ': release contract ' + key)
+    const bytes = await releaseArtifact(repo, entry)
+    let tarball = entry.artifact?.path ? join(repo, entry.artifact.path) : undefined
+    let tempDir
+    if (!tarball) {
+      tempDir = await mkdtemp(join(tmpdir(), 'dsh-catalog-check-'))
+      tarball = join(tempDir, entry.id + '.tgz')
+      await writeFile(tarball, bytes)
     }
-    for (const [peer, version] of Object.entries(source.peerDependencies ?? {})) {
-      if (peer.startsWith('@deepseek-ai/dsh')) assert.equal(version, runtime, source.name + ': ' + peer)
-    }
-    const files = new Set(execFileSync('tar', ['-tf', tarball], { encoding: 'utf8' }).trim().split('\n'))
-    function checkExports(value) {
-      if (typeof value === 'string') {
-        assert.ok(files.has('package/' + value.replace(/^\.\//, '')), source.name + ': missing export ' + value)
-      } else for (const child of Object.values(value ?? {})) checkExports(child)
-    }
-    checkExports(packed.exports)
-    assert.ok(files.has('package/' + packed.dsh.bundle.patch.replace(/^\.\//, '')))
-    for (const name of packed.dsh.client?.inject ?? []) {
-      assert.ok(source.peerDependencies?.[name] || source.dependencies?.[name], source.name + ': undeclared browser dependency ' + name)
+    try {
+      const packed = JSON.parse(execFileSync('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' }))
+      for (const key of ['exports', 'dependencies', 'peerDependencies', 'engines', 'dsh', 'bin', 'files']) {
+        assert.deepEqual(packed[key], source[key], source.name + ': release contract ' + key)
+      }
+      for (const [peer, version] of Object.entries(source.peerDependencies ?? {})) {
+        if (peer.startsWith('@deepseek-ai/dsh')) assert.equal(version, runtime, source.name + ': ' + peer)
+      }
+      const files = new Set(execFileSync('tar', ['-tf', tarball], { encoding: 'utf8' }).trim().split('\n'))
+      function checkExports(value) {
+        if (typeof value === 'string') {
+          assert.ok(files.has('package/' + value.replace(/^\.\//, '')), source.name + ': missing export ' + value)
+        } else for (const child of Object.values(value ?? {})) checkExports(child)
+      }
+      checkExports(packed.exports)
+      assert.ok(files.has('package/' + packed.dsh.bundle.patch.replace(/^\.\//, '')))
+      for (const name of packed.dsh.client?.inject ?? []) {
+        assert.ok(source.peerDependencies?.[name] || source.dependencies?.[name], source.name + ': undeclared browser dependency ' + name)
+      }
+    } finally {
+      if (tempDir) await rm(tempDir, { recursive: true, force: true })
     }
   })
 }
