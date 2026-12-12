@@ -1,24 +1,34 @@
-# DSH Workbench Suite · DeepSeek Harness 旗舰工作台套件
+# DSH Workbench Suite
 
-面向个人开发者与工程团队的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）旗舰场景插件套件，围绕官方 DSH 的公开扩展点构建，**零私改上游源码**，兼容官方 **DSH Desktop、Web 与远程主机/VPS 部署**，并可选配套 macOS 原生增强壳。
+**在 DeepSeek Harness 的同一段对话里接任务、查业务、审代码。** 面向在消息、代码仓库和业务门户之间切换的开发者与工程团队。按需安装，每个插件都通过 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）公开扩展点运行。
 
-核心聚焦三大高壁垒垂直能力与跨插件闭环：
+| 你想做什么 | 从这里开始 | 谁来做决定 |
+| --- | --- | --- |
+| 找到值得跟进的工单 | [SaaS 工作台](plugins/saas-browser-workspace/README.md)在对话中展示已读取的记录，支持边筛边比 | 你选定一条，Agent 再查看详情。登录由你完成，登记的网页变更逐项确认 |
+| 在手机上跟进开发任务 | [IM 工作台](plugins/im/README.md)把微信或企业微信接到 DSH 会话 | 你在消息中补充信息、处理审批、接收结果 |
+| 从扫描结果跟进修复 | [代码安全扫描](plugins/security-scan/README.md)给出规则证据，支持 AI 复核和修复后复扫 | 你选择要复核或修复的问题，可选接入 GitHub 工作区和 IM 通知 |
 
-1. **全渠道 IM 工作台 (`im`)**：统一管理个人微信与企业微信机器人，支持远程派活、审批、追问与跨平台主动通知 (`im_notify`)，已解除 `127.0.0.1` 硬锁，适配 Mac mini / Linux 服务器 7×24 常驻部署。
-2. **代码安全审计与修复闭环 (`security-scan`)**：免模型 Token 的 Semgrep/Gitleaks/OSV 规则扫描 + 只读运行时基线 + 证据化 AI 审计 + 独立分支修复复扫闭环；可自动发现 `github-workspace` 仓库，并在扫描完结或命中高危问题时经 `im` 主动推送摘要。
-3. **人机协同 SaaS 浏览器工作台 (`saas-browser-workspace`)**：支持多站点可视化管理、CDP 实时原页面分屏接管、写操作逐项审批卡与幂等执行收据，将企业内部门户与 SaaS 接入受控 Agent 工作流。
+### 先试一次工单筛选
+
+> 帮我列出待处理的工单，等我选一条再查详情。
+
+在结果里点击「支付」，选两条工单对比。**直到你点「让 Agent 查看」，这几次筛选和对比都只在本机完成。** 对接真实门户时，需要先配置站点的卡片和字段选择器。
+
+[![SaaS 工作台离线示例，在对话中筛选支付工单并比较两条故障](docs/plugins/saas-compare.png)](plugins/saas-browser-workspace/README.md#离线体验)
+
+[运行离线示例](plugins/saas-browser-workspace/README.md#离线体验) · [接入一个站点](plugins/saas-browser-workspace/README.md#安装与配置) · [查看所有插件](#插件矩阵)
 
 ---
 
-## 快速开始（双轨接入）
+## 快速开始
 
-当前锁定并验证官方 `@deepseek-ai/dsh@0.2.1-rc.5`。你可以任选**轻量直装**或**托管工作台一键装配**：
+当前锁定官方 `@deepseek-ai/dsh@0.2.1-rc.5`。已有 DSH 可以按需添加插件，首次安装可以使用 `dhp`。各插件的适用平台与验证范围见对应文档。
 
 ### 方式一：单插件直装到已有官方 DSH（零克隆，推荐）
 
 如果你已安装官方 DSH（Web 或 Desktop），无需克隆本仓库或编译本地壳：
 
-- **npm 直接安装旗舰安全扫描**：
+- **npm 直接安装安全扫描**：
   ```sh
   dsh plugin --profile web add @shamcleren/dsh-security-scan@0.19.0
   ```
@@ -46,9 +56,9 @@ make init                     # Linux 安装 Web 版；macOS 额外构建可选�
 
 | 定位 | 插件名 | 核心能力与文档 |
 | --- | --- | --- |
-| **核心旗舰** | `im` | [统一管理个人微信与企微机器人、共享会话、审批、跨平台 `im_notify` 与远程部署](plugins/im/README.md) |
-| **核心旗舰** | `security-scan` | [Python/Go/JS 安全扫描、证据化 AI 审计、修复复扫闭环与可选 IM/GitHub 联动](plugins/security-scan/README.md) |
-| **核心旗舰** | `saas-browser-workspace` | [多站点人机协同 SaaS 浏览器：可视化站点配置、CDP 实时接管、写操作审批卡与幂等执行](plugins/saas-browser-workspace/README.md) |
+| **工作台** | `im` | [统一管理个人微信与企微机器人、共享会话、审批、跨平台 `im_notify` 与远程部署](plugins/im/README.md) |
+| **工作台** | `security-scan` | [Python/Go/JS 安全扫描、证据化 AI 审计、修复复扫闭环与可选 IM/GitHub 联动](plugins/security-scan/README.md) |
+| **工作台** | `saas-browser-workspace` | [在对话中筛选和对比记录，按需接管原网页，逐项确认变更](plugins/saas-browser-workspace/README.md) |
 | **协同基座** | `github-workspace` | [自动准备 `gh` CLI、按组织接入仓库、`git-crypt` 加密解锁、按仓库并发锁与自动同步](plugins/github-workspace/README.md) |
 | **轻能力包** | `web-search` | [免 API Key 的 Exa 联网搜索与正文读取，支持自定义 MCP 端点与高可用重连](plugins/web-search/README.md) |
 | **轻能力包** | `wecom-tools` | [企业微信文档、智能表格、日程、会议、待办与群聊摘要办公 Skill](plugins/wecom-tools/README.md) |

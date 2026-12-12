@@ -42,10 +42,10 @@ const PLUGIN_CATALOG_META = {
     labels: ['flagship', 'experimental'],
     title: { en: 'SaaS Browser Workspace', zh: 'SaaS 人机协同浏览器工作台' },
     description: {
-      en: 'Multi-site HITL browser agent with live CDP split-pane takeover, per-action approval cards, visual site management, and idempotent execution receipts.',
-      zh: '支持多站点可视化管理、CDP 实时原页面分屏接管、写操作逐项审批卡与幂等执行收据的企业 SaaS 浏览器代理。',
+      en: 'Filter and compare captured SaaS records in chat. Pick one for the agent to inspect, take over the live page or review a change before it runs.',
+      zh: '在对话中筛选、对比已读取的 SaaS 记录，选好再让 Agent 查看详情。支持实时接管原网页和逐项确认变更。',
     },
-    keywords: ['browser', 'saas', 'cdp', 'hitl', 'approval', 'automation', 'workspace'],
+    keywords: ['browser', 'saas', 'filter', 'compare', 'cdp', 'hitl', 'approval', 'automation', 'workspace'],
   },
   'github-workspace': {
     category: 'workspace',

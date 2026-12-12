@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -10,6 +10,7 @@ import { AGENT_CHANNEL, BROWSER_TOOL, VIEW_TOOL, ASK_TOOL, AgentState, type Agen
 import { agentZh, agentEn, type AgentLocaleKey } from '../agent-locales.js'
 import { readLiveStream } from './live-stream.js'
 import { AgentPanel, BrowserOverlay } from './AgentPanel.js'
+import { ToolCard } from './ToolCard.js'
 import { agentStyles } from './agent-styles.js'
 import { importedStyles } from './styles.js'
 
@@ -44,16 +45,20 @@ export function apply(ctx: Context): void {
     },
   }
   const requests = new EventTarget()
+  const openPanel = (sessionId: string) => {
+    if (ctx.sidebarRight.mounted.getSnapshot() === sessionId) ctx.sidebarRight.openTab(kind)
+  }
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: `${name}:browser`, locale: namespace }, () => {
     const sessionId = useSyncExternalStore(listener => ctx.sidebarRight.mounted.subscribe(listener), () => ctx.sidebarRight.mounted.getSnapshot())
-    return sessionId ? <BrowserOverlay key={sessionId} sessionId={sessionId} remote={remote} requests={requests} t={t} /> : null
+    return sessionId ? <BrowserOverlay key={sessionId} sessionId={sessionId} remote={remote} requests={requests} openPanel={() => openPanel(sessionId)} t={t} /> : null
   }))
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: name, kind, title: () => t('title'), guide: [{ id: 'browser', order: 35, title: () => t('title'), description: () => t('subtitle') }] }), 'saas-workspace: tab')
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: name, locale: namespace, inject: sessionId => ({ ownerSessionId: sessionId }) }, props => <AgentPanel key={props.ownerSessionId} sessionId={props.ownerSessionId} remote={remote} t={t} openBrowser={() => requests.dispatchEvent(new CustomEvent('open', { detail: props.ownerSessionId }))} />))
   for (const key of [BROWSER_TOOL, VIEW_TOOL, ASK_TOOL]) ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, locale: namespace, inject: sessionId => ({ ownerSessionId: sessionId }) }, props => {
-    const opened = useRef(false)
-    const open = () => { if (ctx.sidebarRight.mounted.getSnapshot() === props.ownerSessionId) ctx.sidebarRight.openTab(kind) }
-    useEffect(() => { if (!opened.current && props.phase !== 'preparing') { opened.current = true; open() } }, [props.phase, props.ownerSessionId])
-    return <div className="saas-agent-toolbar"><strong>{t('title')}</strong><button onClick={open}>{t('title')} ↗</button></div>
+    const mounted = useSyncExternalStore(listener => ctx.sidebarRight.mounted.subscribe(listener), () => ctx.sidebarRight.mounted.getSnapshot())
+    const result = key === VIEW_TOOL && mounted === props.ownerSessionId && props.phase === 'result' && !props.block.isError
+      ? props.block.content.find(block => block.type === 'text') : undefined
+    return <ToolCard tool={key} sessionId={props.ownerSessionId} remote={remote} t={t} openPanel={() => openPanel(props.ownerSessionId)}
+      result={result?.type === 'text' ? result.text : undefined} />
   }))
 }

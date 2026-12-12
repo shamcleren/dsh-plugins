@@ -1,7 +1,7 @@
 {
   "name": "@shamcleren/dsh-saas-browser-workspace",
-  "version": "0.7.0",
-  "description": "Multi-site session-scoped SaaS browser workspace with live streaming and human-in-the-loop approvals",
+  "version": "0.8.0",
+  "description": "Filter and compare SaaS records in chat, take over the live page and review changes before execution",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",
@@ -42,6 +42,7 @@
     "build": "rm -rf lib && tsc -p tsconfig.build.json && tsdown --config tsdown.client.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "vitest run",
+    "preview": "node scripts/preview.mjs",
     "demo": "node scripts/demo.mjs",
     "test:smoke": "node scripts/smoke.mjs"
   },

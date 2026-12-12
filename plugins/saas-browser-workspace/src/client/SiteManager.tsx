@@ -2,6 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentRemote, ManagedSiteInfo, SiteConfigData, SiteListResponse } from '../agent-contract.js'
 import type { AgentTranslate } from '../agent-locales.js'
 import { errorHint } from './agent-errors.js'
+import { Icon } from './Icon.js'
+
+const recordFields = [
+  ['card', 'cardSelector', '.result-card'], ['name', 'name', '.title'], ['description', 'descriptionSelector', '.description'],
+  ['type', 'type', '.type'], ['version', 'version', '.version'], ['tags', 'tagSelector', '.tag'],
+] as const
+const unused = ':not(*)'
+const selectors = () => ({
+  search: unused, results: unused, card: unused, name: unused, description: unused, type: unused, version: unused, tags: unused,
+})
 
 interface FormDraft {
   previousId?: string
@@ -19,14 +29,14 @@ interface FormDraft {
   screenshotMasks: string
   emptyText: string
   setDefault: boolean
-  selectors?: SiteConfigData['selectors']
+  selectors: NonNullable<SiteConfigData['selectors']>
   execution?: SiteConfigData['execution']
 }
 
 const emptyDraft = (setDefault = false): FormDraft => ({
   id: '', name: '', url: '', allowedOrigins: '', loginPaths: '', readOnlyLabels: '',
   promptHint: '', navigationPaths: '', navigationQueryKeys: '', approvalPaths: '',
-  blockedHosts: '', screenshotMasks: '', emptyText: '', setDefault,
+  blockedHosts: '', screenshotMasks: '', emptyText: '', setDefault, selectors: selectors(),
 })
 
 const splitList = (value: string): string[] => value.split(/[\n,]+/).map(item => item.trim()).filter(Boolean)
@@ -49,17 +59,18 @@ function draftFromSite(entry: ManagedSiteInfo, isDefault: boolean): FormDraft {
     screenshotMasks: (site.screenshotMasks ?? []).join(', '),
     emptyText: site.emptyText ?? '',
     setDefault: isDefault,
-    ...(site.selectors ? { selectors: site.selectors } : {}),
+    selectors: site.selectors ?? selectors(),
     ...(site.execution ? { execution: site.execution } : {}),
   }
 }
 
-export function SiteManager({ sessionId, remote, t, activeSiteId, disabled, onChanged, onClose }: {
+export function SiteManager({ sessionId, remote, t, startAdding, activeSiteId, disabled, onChanged, onClose }: {
   sessionId: string
   remote: AgentRemote
   t: AgentTranslate
   activeSiteId?: string
   disabled: boolean
+  startAdding: boolean
   onChanged: () => void
   onClose: () => void
 }) {
@@ -68,7 +79,7 @@ export function SiteManager({ sessionId, remote, t, activeSiteId, disabled, onCh
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [draft, setDraft] = useState<FormDraft | null>(null)
+  const [draft, setDraft] = useState<FormDraft | null>(() => startAdding ? emptyDraft(true) : null)
   const inFlight = useRef(false)
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -109,6 +120,16 @@ export function SiteManager({ sessionId, remote, t, activeSiteId, disabled, onCh
     if (!allowedOrigins.length) {
       try { allowedOrigins = [new URL(url).origin] } catch { setError(t('invalidSiteHelp')); return }
     }
+    const mapped = { ...draft.selectors }
+    for (const [key] of recordFields) mapped[key] = mapped[key].trim() || unused
+    if (recordFields.some(([key]) => mapped[key] !== unused)) {
+      try {
+        if (mapped.card === unused || mapped.name === unused) throw new Error('missing-selector')
+        // Parse on a detached node. A selector must never be evaluated against the host UI.
+        const probe = document.createElement('div')
+        for (const [key] of recordFields) probe.querySelector(mapped[key])
+      } catch { setError(t('invalidSelector')); return }
+    }
     const site: SiteConfigData = {
       ...(draft.id.trim() ? { id: draft.id.trim() } : {}),
       name,
@@ -123,7 +144,7 @@ export function SiteManager({ sessionId, remote, t, activeSiteId, disabled, onCh
       ...(draft.promptHint.trim() ? { promptHint: draft.promptHint.trim() } : {}),
       ...(draft.emptyText.trim() ? { emptyText: draft.emptyText.trim() } : {}),
       screenshotMasks: splitList(draft.screenshotMasks),
-      ...(draft.selectors ? { selectors: draft.selectors } : {}),
+      ...(Object.values(mapped).some(value => value !== unused) ? { selectors: mapped } : {}),
       ...(draft.execution ? { execution: draft.execution } : {}),
     }
     void run(async () => {
@@ -138,6 +159,7 @@ export function SiteManager({ sessionId, remote, t, activeSiteId, disabled, onCh
       setDefaultSiteId(response.defaultSiteId)
       setDraft(null)
       onChanged()
+      if (!sites.length) onClose()
     })
   }
 
@@ -152,7 +174,7 @@ export function SiteManager({ sessionId, remote, t, activeSiteId, disabled, onCh
         <p className="saas-agent-caption">{t('sitesSubtitle')}</p>
       </div>
       <div className="saas-agent-tools">
-        {!draft && <button className="saas-approve" disabled={disabled || busy} onClick={() => { setError(''); setDraft(emptyDraft(!sites.length)) }}>{t('addSite')}</button>}
+        {!draft && <button className="saas-approve" disabled={loading || disabled || busy} onClick={() => { setError(''); setDraft(emptyDraft(!sites.length)) }}><Icon name="plus" />{t('addSite')}</button>}
         <button onClick={onClose}>{t('backToWorkspace')}</button>
       </div>
     </header>
@@ -166,6 +188,17 @@ export function SiteManager({ sessionId, remote, t, activeSiteId, disabled, onCh
       <label>{t('siteReadOnlyLabelsLabel')}<input value={draft.readOnlyLabels} onChange={e => update('readOnlyLabels', e.target.value)} /></label>
       <label>{t('sitePromptHintLabel')}<textarea rows={2} maxLength={2000} value={draft.promptHint} onChange={e => update('promptHint', e.target.value)} /></label>
       <details>
+        <summary>{t('mapRecords')}</summary>
+        <p className="saas-caption">{t('mapHelp')}</p>
+        <div className="saas-selector-grid">
+          {recordFields.map(([key, label, placeholder]) => <label key={key}>{t(label)}
+            <input maxLength={300} placeholder={placeholder} spellCheck={false}
+              value={draft.selectors[key] === unused ? '' : draft.selectors[key]}
+              onChange={e => update('selectors', { ...draft.selectors, [key]: e.target.value })} />
+          </label>)}
+        </div>
+      </details>
+      <details>
         <summary>{t('siteAdvanced')}</summary>
         <label>{t('siteIdLabel')}<input maxLength={64} value={draft.id} onChange={e => update('id', e.target.value)} /></label>
         <label>{t('siteNavPathsLabel')}<input value={draft.navigationPaths} onChange={e => update('navigationPaths', e.target.value)} /></label>
@@ -177,11 +210,11 @@ export function SiteManager({ sessionId, remote, t, activeSiteId, disabled, onCh
       </details>
       <label className="saas-site-checkbox"><input type="checkbox" checked={draft.setDefault} onChange={e => update('setDefault', e.target.checked)} />{t('siteSetDefaultLabel')}</label>
       <div className="saas-agent-actions">
-        <button type="submit" className="saas-approve" disabled={disabled || busy}>{t('saveSite')}</button>
+        <button type="submit" className="saas-approve" disabled={loading || disabled || busy}>{t('saveSite')}</button>
         <button type="button" disabled={busy} onClick={() => { setDraft(null); setError('') }}>{t('cancelEdit')}</button>
       </div>
     </form>}
-    {loading ? <p className="saas-agent-caption">{t('loading')}</p> : !sites.length ? <p className="saas-agent-empty">{t('noSitesYet')}</p> : <div className="saas-agent-list">
+    {draft ? null : loading ? <p className="saas-agent-caption">{t('loading')}</p> : !sites.length ? <p className="saas-agent-empty">{t('noSitesYet')}</p> : <div className="saas-agent-list">
       {sites.map(entry => {
         const isActive = entry.id === activeSiteId
         const isDefault = entry.id === defaultSiteId

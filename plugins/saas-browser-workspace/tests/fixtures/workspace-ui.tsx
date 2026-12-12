@@ -2,8 +2,9 @@ import { createRoot } from 'react-dom/client'
 import { AgentPanel, BrowserOverlay } from '../../src/client/AgentPanel.js'
 import { agentStyles } from '../../src/client/agent-styles.js'
 import { importedStyles } from '../../src/client/styles.js'
-import { agentZh } from '../../src/agent-locales.js'
-import type { AgentState, AgentRemote, ManagedSiteInfo } from '../../src/agent-contract.js'
+import { ToolCard } from '../../src/client/ToolCard.js'
+import { agentZh, agentEn, type AgentTranslate } from '../../src/agent-locales.js'
+import { VIEW_TOOL, type AgentState, type AgentRemote, type ManagedSiteInfo } from '../../src/agent-contract.js'
 
 // Synthetic UI fixture. No model, account or external website is used here.
 let managedSites: ManagedSiteInfo[] = [{
@@ -82,7 +83,7 @@ const remote: AgentRemote = {
         patch({ defaultSiteId, sites: summaries() })
         return { defaultSiteId, sites: structuredClone(managedSites) }
       }
-      patch({ configured: true, siteId: found.id, siteName: found.site.name, defaultSiteId, sites: summaries() })
+      patch({ configured: true, siteId: found.id, siteName: found.site.name, defaultSiteId, sites: summaries(), generation: crypto.randomUUID(), listing: undefined, browserReady: false })
       return structuredClone(value)
     }
     if (method === 'approve' || method === 'cancelApproval') patch({ phase: 'ready', review: undefined })
@@ -117,4 +118,14 @@ const remote: AgentRemote = {
 }
 Object.assign(window, { reviewUI: { patch, calls, disconnect: (flag: boolean) => { offline = flag }, disconnectFrame: (flag: boolean) => { frameOffline = flag } } })
 const style = document.createElement('style'); style.textContent = [...importedStyles, agentStyles].join('\n'); document.head.append(style)
-createRoot(document.getElementById('root')!).render(<><AgentPanel sessionId={value.sessionId} remote={remote} t={key => agentZh[key]} openBrowser={() => requests.dispatchEvent(new CustomEvent('open', { detail: value.sessionId }))} /><BrowserOverlay sessionId={value.sessionId} remote={remote} t={key => agentZh[key]} requests={requests} /></>)
+const query = new URLSearchParams(location.search)
+const t: AgentTranslate = key => query.has('en') ? agentEn[key] : agentZh[key]
+const props = { sessionId: value.sessionId, remote, t }
+const openBrowser = () => requests.dispatchEvent(new CustomEvent('open', { detail: value.sessionId }))
+const openPanel = () => { calls.push({ method: 'openPanel', payload: {} }) }
+const toolResult = JSON.stringify({ ...value, listing: undefined, observation: value.listing })
+createRoot(document.getElementById('root')!).render(<>
+  {query.has('chat') && <ToolCard {...props} tool={VIEW_TOOL} result={toolResult} openPanel={openPanel} />}
+  <AgentPanel {...props} openBrowser={openBrowser} />
+  <BrowserOverlay {...props} requests={requests} openPanel={openPanel} />
+</>)

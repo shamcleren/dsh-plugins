@@ -133,16 +133,16 @@
       "id": "saas-browser-workspace",
       "package": "@shamcleren/dsh-saas-browser-workspace",
       "name": "SaaS Browser Workspace",
-      "description": "多站点人机协同 SaaS 浏览器工作台：可视化站点管理、CDP 实时接管、写操作逐项审批卡与幂等执行收据",
+      "description": "在对话中筛选、对比已读取的 SaaS 记录，选好再让 Agent 查看详情。支持实时接管原网页和逐项确认变更。",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
-      "version": "0.7.0",
-      "sourceDigest": "b42752f3c21324924644ad77d2db77728970d324622bad71d8327de3f6560fec",
+      "version": "0.8.0",
+      "sourceDigest": "d60386565e7378163d014de8dcd96fafdf4fb6f11e177a6c6e69676102f78f30",
       "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml",
       "artifact": {
-        "url": "https://github.com/shamcleren/dsh-plugins/releases/download/plugins-2026-12/shamcleren-dsh-saas-browser-workspace-0.7.0.tgz",
-        "sha256": "9d9983fdd66bb4b84d5933b6728cacf0cd6c050805d9653e6a322764d32bc4c8",
-        "size": 415146
+        "path": "artifacts/shamcleren-dsh-saas-browser-workspace-0.8.0.tgz",
+        "size": 424122,
+        "sha256": "043b59096c2b0d98013a978a58de43c213b5c900c9d31c016dddba073b08b6ec"
       }
     }
   ]

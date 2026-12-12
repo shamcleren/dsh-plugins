@@ -189,6 +189,8 @@ try {
   await writeFile(join(home, 'settings.yaml'), 'desktop-pet:\n  petSize: 120\nsecurity-scan:\n  gitleaksPath: /nonexistent/legacy-gitleaks\n')
   const probe = join(scratch, 'probe.mjs')
   const requiredTools = ['wechat_recipients', 'wechat_notify', 'wechat_notification_status', 'wechat_notification_cancel', 'dsh_security_scan_record_repair_delivery', 'dsh_security_scan_repair_rescan', 'dsh_security_scan_findings', 'dsh_security_scan_exclude_findings', 'dsh_security_scan_start', 'dsh_security_scan_status', 'dsh_security_scan_rules', 'dsh_security_scan_audit', 'dsh_security_scan_reports', 'dsh_security_scan_read_evidence', 'dsh_security_scan_review_report']
+  const hasSaas = catalog.plugins.some(entry => entry.id === 'saas-browser-workspace')
+  if (hasSaas) requiredTools.push('saas_browser', 'saas_present', 'saas_ask')
   await writeFile(probe, `import { writeFile } from 'node:fs/promises';
 import { verifyImReply } from ${JSON.stringify(join(repo, 'scripts/fixtures/im-reply-probe.mjs'))};
 export const inject = ['connection', 'webServer', 'skills', 'tools', 'llm', 'sessions', 'sessionController', 'sessionTitle', 'workspaceRegistry'];
@@ -282,6 +284,23 @@ ${startupOnly ? '' : `    - id: upgrade-probe
       return page.status === 200 && /<html/i.test(await page.text())
     } catch { return false }
   }, 'authenticated Web page')
+  if (hasSaas) {
+    const origin = 'http://127.0.0.1:' + port
+    const body = JSON.stringify({ type: 'client-request', rpcId: 'saas-smoke', method: 'state', payload: { sessionId: 'saas-smoke' } })
+    const state = headers => fetch(origin + '/saas-agent/state', {
+      method: 'POST', body, headers: { 'content-type': 'application/json', ...headers }, signal: AbortSignal.timeout(5000),
+    })
+    assert.equal((await state({})).status, 401)
+    assert.equal((await state({ cookie, origin: 'https://external.invalid' })).status, 403)
+    const response = await state({ cookie, origin })
+    assert.equal(response.status, 200)
+    const { result } = await response.json()
+    assert.equal(result.ok, true)
+    assert.equal(result.value.configured, false)
+    assert.equal(result.value.browserReady, false)
+    assert.deepEqual(result.value.sites, [])
+    console.log('SaaS packaged Host: authenticated empty workspace, no browser opened, anonymous and foreign-origin requests rejected')
+  }
   if (catalog.plugins.some(entry => entry.id === 'github-workspace')) {
     const body = JSON.stringify({ type: 'client-request', rpcId: 'github-workspace-smoke', method: 'state', payload: {} })
     const endpoint = `http://127.0.0.1:${port}/github-workspace/state`
