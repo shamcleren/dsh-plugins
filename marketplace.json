@@ -136,13 +136,13 @@
       "description": "在对话中筛选、对比已读取的 SaaS 记录，选好再让 Agent 查看详情。支持实时接管原网页和逐项确认变更。",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
-      "version": "0.8.0",
-      "sourceDigest": "d60386565e7378163d014de8dcd96fafdf4fb6f11e177a6c6e69676102f78f30",
-      "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml",
+      "version": "0.8.1",
+      "sourceDigest": "8e6751ce090e5f0a5b5a570908fe8566da06d037bff872a36f8076f18f4bc62e",
+      "sourceLock": "artifacts/locks/3e833959cf94111109ee344da4d33f32d2f2a0fff5629261f1792b43dccd24b9.yaml",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-saas-browser-workspace-0.8.0.tgz",
-        "size": 424122,
-        "sha256": "043b59096c2b0d98013a978a58de43c213b5c900c9d31c016dddba073b08b6ec"
+        "path": "artifacts/shamcleren-dsh-saas-browser-workspace-0.8.1.tgz",
+        "size": 424787,
+        "sha256": "4124675e9ce9bcaeb7b10a5197590fa01f2d7494718220efd46421d66329fbe6"
       }
     }
   ]

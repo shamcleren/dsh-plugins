@@ -1,10 +1,12 @@
+import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import { apply } from '../../src/client/index.js'
 import { AgentPanel, BrowserOverlay } from '../../src/client/AgentPanel.js'
 import { agentStyles } from '../../src/client/agent-styles.js'
 import { importedStyles } from '../../src/client/styles.js'
 import { ToolCard } from '../../src/client/ToolCard.js'
 import { agentZh, agentEn, type AgentTranslate } from '../../src/agent-locales.js'
-import { VIEW_TOOL, type AgentState, type AgentRemote, type ManagedSiteInfo } from '../../src/agent-contract.js'
+import type { AgentState, AgentRemote, ManagedSiteInfo } from '../../src/agent-contract.js'
 
 // Synthetic UI fixture. No model, account or external website is used here.
 let managedSites: ManagedSiteInfo[] = [{
@@ -116,7 +118,10 @@ const remote: AgentRemote = {
     return new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="900"><rect width="1280" height="900" fill="#f3f6fc"/><g fill="#25334b">' + content + '</g></svg>'], { type: 'image/svg+xml' })
   },
 }
-Object.assign(window, { reviewUI: { patch, calls, disconnect: (flag: boolean) => { offline = flag }, disconnectFrame: (flag: boolean) => { frameOffline = flag } } })
+Object.assign(window, { reviewUI: {
+  patch, calls, disconnect: (flag: boolean) => { offline = flag }, disconnectFrame: (flag: boolean) => { frameOffline = flag },
+  apply, createElement, createRoot, state: () => structuredClone(value),
+} })
 const style = document.createElement('style'); style.textContent = [...importedStyles, agentStyles].join('\n'); document.head.append(style)
 const query = new URLSearchParams(location.search)
 const t: AgentTranslate = key => query.has('en') ? agentEn[key] : agentZh[key]
@@ -125,7 +130,7 @@ const openBrowser = () => requests.dispatchEvent(new CustomEvent('open', { detai
 const openPanel = () => { calls.push({ method: 'openPanel', payload: {} }) }
 const toolResult = JSON.stringify({ ...value, listing: undefined, observation: value.listing })
 createRoot(document.getElementById('root')!).render(<>
-  {query.has('chat') && <ToolCard {...props} tool={VIEW_TOOL} result={toolResult} openPanel={openPanel} />}
+  {query.has('chat') && <ToolCard {...props} result={toolResult} openPanel={openPanel} />}
   <AgentPanel {...props} openBrowser={openBrowser} />
   <BrowserOverlay {...props} requests={requests} openPanel={openPanel} />
 </>)

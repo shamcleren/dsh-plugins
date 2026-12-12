@@ -10,7 +10,7 @@ import { AGENT_CHANNEL, BROWSER_TOOL, VIEW_TOOL, ASK_TOOL, AgentState, type Agen
 import { agentZh, agentEn, type AgentLocaleKey } from '../agent-locales.js'
 import { readLiveStream } from './live-stream.js'
 import { AgentPanel, BrowserOverlay } from './AgentPanel.js'
-import { ToolCard } from './ToolCard.js'
+import { ToolCard, ToolLink, turnPresentation } from './ToolCard.js'
 import { agentStyles } from './agent-styles.js'
 import { importedStyles } from './styles.js'
 
@@ -54,11 +54,18 @@ export function apply(ctx: Context): void {
   }))
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: name, kind, title: () => t('title'), guide: [{ id: 'browser', order: 35, title: () => t('title'), description: () => t('subtitle') }] }), 'saas-workspace: tab')
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: name, locale: namespace, inject: sessionId => ({ ownerSessionId: sessionId }) }, props => <AgentPanel key={props.ownerSessionId} sessionId={props.ownerSessionId} remote={remote} t={t} openBrowser={() => requests.dispatchEvent(new CustomEvent('open', { detail: props.ownerSessionId }))} />))
-  for (const key of [BROWSER_TOOL, VIEW_TOOL, ASK_TOOL]) ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, locale: namespace, inject: sessionId => ({ ownerSessionId: sessionId }) }, props => {
-    const mounted = useSyncExternalStore(listener => ctx.sidebarRight.mounted.subscribe(listener), () => ctx.sidebarRight.mounted.getSnapshot())
-    const result = key === VIEW_TOOL && mounted === props.ownerSessionId && props.phase === 'result' && !props.block.isError
-      ? props.block.content.find(block => block.type === 'text') : undefined
-    return <ToolCard tool={key} sessionId={props.ownerSessionId} remote={remote} t={t} openPanel={() => openPanel(props.ownerSessionId)}
-      result={result?.type === 'text' ? result.text : undefined} />
+  // DSH folds completed tool steps. Keep a link there and the picker below the answer.
+  for (const key of [BROWSER_TOOL, VIEW_TOOL, ASK_TOOL]) ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+    name: 'tool.call.toolview', key, locale: namespace, inject: sessionId => ({ ownerSessionId: sessionId }),
+  }, props => <ToolLink tool={key} t={t} openPanel={() => openPanel(props.ownerSessionId)} />))
+  ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail', id: name, locale: namespace, inject: sessionId => ({ ownerSessionId: sessionId }),
+  }, props => {
+    const source = props.useChat(snapshot => snapshot.nodes.turnDataSource(props.turn.turn, 'tool-call'))
+    const calls = useSyncExternalStore(source.subscribe, source.getSnapshot)
+    const result = turnPresentation(calls, props.turn.end?.seq ?? props.seq)
+    if (!result) return null
+    return <ToolCard sessionId={props.ownerSessionId} remote={remote} t={t} result={result}
+      openPanel={() => openPanel(props.ownerSessionId)} />
   }))
 }

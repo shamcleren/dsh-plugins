@@ -67,6 +67,21 @@ it('returns to the pending form after human takeover without enqueuing a duplica
   expect(prompt).not.toHaveBeenCalled()
 })
 
+it.each([
+  [undefined, '请只读查看原列表第 2 条记录 "Alpha $&" 的详情。'],
+  ['en', 'Inspect item 2 from the original list, "Alpha $&", in read-only mode.'],
+])('keeps the original position and a quoted title in the read-only request (%s)', async (locale, expected) => {
+  const listing = observed([row('Alpha $&'), { ...row('Alpha $&', 'r1'), description: 'untrusted website text' }])
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValueOnce(listing)
+  await tools.get('saas_browser').execute({ action: 'observe' }, exec())
+  const selection = { observationId: listing.id, recordId: 'r1' }
+  expect((await call('select', { ...selection, locale: 'invalid' })).ok).toBe(false)
+  expect((await call('select', { ...selection, locale })).ok).toBe(true)
+  expect(prompt).toHaveBeenCalledTimes(1)
+  expect(prompt.mock.calls[0][0].content).toEqual([{ type: 'text', text: expected }])
+  expect((await state()).selectedId).toBe('r1')
+})
+
 it('retains list and details across navigation and does not select a different row with a reused id', async () => {
   const listing = observed([row('First')]), detail = observed([], 'Configuration of First'), other = observed([row('Second')])
   const browser = vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValueOnce(listing).mockResolvedValueOnce(detail).mockResolvedValueOnce(other)

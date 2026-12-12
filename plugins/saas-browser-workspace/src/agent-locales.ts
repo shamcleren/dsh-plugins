@@ -1,4 +1,5 @@
 export const agentZh = {
+  languageCode: 'zh', inspectRequest: '请只读查看原列表第 {position} 条记录 {name} 的详情。',
   filterRecords: '在已读取的记录中搜索', clearSearch: '清空搜索', allTypes: '全部', filterTag: '按标签筛选', removeTag: '移除标签',
   resetFilters: '清空筛选', noMatches: '没有匹配的记录，试试减少筛选条件。', showAll: '显示全部记录', showMore: '显示更多记录',
   outsideFilter: '不在当前筛选范围', otherMatches: '其他匹配记录', comparison: '对比', comparing: '对比中', addAnother: '再选一条记录，就能并排查看。', clearCompare: '清空对比', removeCompare: '移出对比',
@@ -51,6 +52,7 @@ export const agentZh = {
 export type AgentLocaleKey = keyof typeof agentZh
 export type AgentTranslate = (key: AgentLocaleKey) => string
 export const agentEn: Record<AgentLocaleKey, string> = {
+  languageCode: 'en', inspectRequest: 'Inspect item {position} from the original list, {name}, in read-only mode.',
   filterRecords: 'Search captured records', clearSearch: 'Clear search', allTypes: 'All', filterTag: 'Filter by tag', removeTag: 'Remove tag',
   resetFilters: 'Clear filters', noMatches: 'No matches. Try fewer filters.', showAll: 'Show all records', showMore: 'Show more records',
   outsideFilter: 'Outside current filters', otherMatches: 'Other matches', comparison: 'Compare', comparing: 'Comparing', addAnother: 'Pick one more record to compare them side by side.', clearCompare: 'Clear comparison', removeCompare: 'Remove from comparison',

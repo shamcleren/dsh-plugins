@@ -218,9 +218,50 @@ it('filters by terms, types and tags, compares across filters locally, then send
   await comparison.getByRole('button', { name: '让 Agent 查看 长名称与复杂输入验证助手' }).evaluate(button => { button.click(); button.click() })
   await page.getByRole('status').filter({ hasText: '已提交' }).waitFor()
   expect(await page.evaluate(() => window.reviewUI.calls)).toEqual([{ method: 'select',
-    payload: { sessionId: 'ui-review', observationId: '00000000-0000-4000-8000-000000000002', recordId: 'r1' } }])
+    payload: { sessionId: 'ui-review', observationId: '00000000-0000-4000-8000-000000000002', recordId: 'r1', locale: 'zh' } }])
   expect(await comparison.getByRole('button', { name: '让 Agent 查看 初始化助手' }).isDisabled()).toBe(true)
 }, 15_000)
+
+it('mounts one picker after the answer even when the host never mounts the folded tool rows', async () => {
+  await page.evaluate(() => {
+    const { apply, createRoot, createElement, state } = window.reviewUI
+    const slots = new Map()
+    const session = state()
+    let locale
+    apply({
+      locale: { register: (_, dict) => { locale = dict.zh }, bind: () => key => locale[key] },
+      effect: effect => effect(),
+      get: () => ({ rpc: { call: async () => ({ ok: true, value: state() }) } }),
+      slots: { inject: (_, register) => register(), register: (meta, view) => slots.set(meta.name, { meta, view }) },
+      sidebarRightTabs: { register() {} },
+    })
+    const { meta, view } = slots.get('conversation.chat.turnTail')
+    const result = JSON.stringify({ ...session, listing: undefined, observation: session.listing })
+    const tool = (seq, text, extra = {}) => ({ root: {
+      name: 'saas_present', seq, kind: 'tool-result', content: [{ type: 'text', text }], isError: false, ...extra,
+    } })
+    const calls = [
+      tool(1, 'old presentation'), tool(3, result), tool(4, 'other', { name: 'saas_browser' }),
+      tool(5, 'failed', { isError: true }), { root: { phase: 'start', name: 'saas_present' } }, tool(8, 'late'),
+    ]
+    const unrelated = [tool(1, result, { name: 'other' })]
+    const useChat = read => read({ nodes: { turnDataSource: (turn, kind) => {
+      if (kind !== 'tool-call') throw Error('unexpected node kind')
+      return { subscribe: () => () => {}, getSnapshot: () => turn === 2 ? calls : unrelated }
+    } } })
+    const tail = document.createElement('div')
+    tail.id = 'answers'
+    document.body.prepend(tail)
+    createRoot(tail).render([1, 2].map(turn => createElement(view, {
+      ...meta.inject(session.sessionId), key: turn, turn: { turn, end: { seq: 6 } }, seq: 2, useChat,
+    })))
+  })
+  const answer = page.locator('#answers')
+  await answer.getByRole('searchbox').fill('v2.0')
+  expect(await answer.locator('.saas-chat').count()).toBe(1)
+  expect(await answer.locator('article h3').allTextContents()).toEqual(['长名称与复杂输入验证助手'])
+  expect(await answer.locator('.saas-tool-link').count()).toBe(0)
+})
 
 it('shares live filters with the conversation card and retires it when a newer result reuses r0', async () => {
   await page.goto(origin + '/?chat')

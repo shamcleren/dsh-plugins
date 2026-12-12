@@ -20,7 +20,7 @@ pnpm --filter @shamcleren/dsh-saas-browser-workspace run preview
 
 ## 工作方式
 
-- **查询留在对话里。** `saas_present` 的 `table`、`list` 和 `summary` 共用同一种交互。普通浏览步骤不会反复打开侧栏。需要补参或审批时工作台会提示你处理。
+- **查询留在对话里。** `saas_present` 的 `table`、`list` 和 `summary` 共用同一种交互。每轮回复下方显示最后一次成功展示的结果，工具步骤收起后仍可筛选。普通浏览步骤不会反复打开侧栏。需要补参或审批时工作台会提示你处理。
 - **搜索有明确范围。** 本地筛选只覆盖本批已读取的记录，按站点配置最多取页面前 50 个可见卡片。类型旁的数量会随关键词和标签更新。要查下一页或扩大网站查询范围，请在对话里继续说明。
 - **选择跟着结果走。** 对话卡和侧栏共享本次筛选及对比。展开原网页、执行结果或站点管理，记录仍在原处。断线时能看旧结果，不能发起操作。新一批记录、站点或工作台实例会清空筛选和对比，旧消息仅保留工作台入口。
 - **网页控制权归你。** 登录时自动弹出实时 Chromium 页面，暂停模型观察。已登记审批路径的变更先展示操作前的截图、目标控件和参数差异。owner 点击确认后，服务端复查 DOM 指纹并单次执行。文字回复不能代替确认。
@@ -137,7 +137,7 @@ git pull --ff-only
 
 1. 当注册多个站点时，用户可在工作台顶部下拉框或 **“站点”** 面板切换当前会话站点、设置默认站点；Agent 也可在 `saas_browser` 的 `open` 动作中通过可选 `site` 参数（站点 ID 或名称）定向打开目标门户。
 2. 缺少业务参数时，Agent 调用 `saas_ask` 渲染表单（拒绝索取密码、验证码或密钥）；遇到登录跳转自动暂停并弹出实时登录页，完成后点击 **“交还 Agent 并继续”**。
-3. Agent 通过 `saas_browser` 逐步观察与操作，调用 `saas_present` 在右侧展示结构化记录或实时原网页；用户点击记录的 **「让 Agent 查看」** 将选择交还同一会话的 Agent。
+3. Agent 通过 `saas_browser` 观察页面，调用 `saas_present` 在对话中展示查询结果。点击 **「让 Agent 查看」** 后，同一会话会收到一条只读请求，包含记录在原列表中的序号和名称。需要核对实时原网页时可打开右侧工作台。
 4. 在 `approvalPaths` 页面上，写操作生成确认卡，由本机 owner 核对截图和字段变更后单次确认执行。
 
 ## 启动独立演示
@@ -160,7 +160,7 @@ DSH_SAAS_PROMPT='打开已注册门户，检索相关记录并让我选择一条
 | --- | --- |
 | `@anweat/dsh-browser@0.2.3` | 复用的公开 `BrowserService` 浏览器会话管理（版本锁定）。 |
 | `@changfenhuang/dsh-genui@0.16.0/embed` | 复用的会话补参表单渲染。 |
-| DSH 公开扩展点 | `defineTool`、`systemPrompt`、会话队列、右侧面板、工具卡、`shell.overlay`、owner 鉴权 HTTP/RPC、`@deepseek-ai/dsh-home-paths`。 |
+| DSH 公开扩展点 | `defineTool`、`systemPrompt`、会话队列、`conversation.chat.turnTail`、右侧面板、工具卡、`shell.overlay`、owner 鉴权 HTTP/RPC、`@deepseek-ai/dsh-home-paths`。 |
 | 本插件提供 | 多站点注册表与可视化管理、受限观察/动作、来源与重定向策略、CDP 实时 JPEG 流、人工接管、逐项审批卡与会话空闲回收。 |
 
 模型仅暴露三个工具：`saas_browser`、`saas_present`、`saas_ask`。

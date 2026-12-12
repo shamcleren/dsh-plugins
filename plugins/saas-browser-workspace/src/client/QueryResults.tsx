@@ -89,7 +89,7 @@ export function QueryResults({ store, observation, t, compact = false }: Props) 
     const latest = store.getSnapshot().state
     if (!canAct || latest?.phase !== 'ready' || latest.agentRunning || currentListing(latest)?.id !== observation.id) return
     setError('')
-    try { await store.perform('select', { observationId: observation.id, recordId }) }
+    try { await store.perform('select', { observationId: observation.id, recordId, locale: t('languageCode') }) }
     catch (cause) { setError(errorHint(cause instanceof Error ? cause.message : undefined, t)) }
   }
   const selectButton = (row: AgentRecord) => state?.selectedId === row.id
