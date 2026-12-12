@@ -192,8 +192,8 @@
         "zh": "SaaS 人机协同浏览器工作台"
       },
       "description": {
-        "en": "Multi-site HITL browser agent with live CDP split-pane takeover, per-action approval cards, visual site management, and idempotent execution receipts.",
-        "zh": "支持多站点可视化管理、CDP 实时原页面分屏接管、写操作逐项审批卡与幂等执行收据的企业 SaaS 浏览器代理。"
+        "en": "Filter and compare captured SaaS records in chat. Pick one for the agent to inspect, take over the live page or review a change before it runs.",
+        "zh": "在对话中筛选、对比已读取的 SaaS 记录，选好再让 Agent 查看详情。支持实时接管原网页和逐项确认变更。"
       },
       "author": "shamcleren",
       "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/saas-browser-workspace#readme",
@@ -206,6 +206,8 @@
         "keywords": [
           "browser",
           "saas",
+          "filter",
+          "compare",
           "cdp",
           "hitl",
           "approval",
@@ -222,12 +224,12 @@
       },
       "versions": [
         {
-          "version": "0.7.0",
-          "publishTimestamp": 1796714883,
+          "version": "0.8.0",
+          "publishTimestamp": 1797064157,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
+            "commit": "08823fa8a1f0ed4b66a3cc9020ee5da1e6aafc57",
             "path": "plugins/saas-browser-workspace"
           },
           "engines": {
