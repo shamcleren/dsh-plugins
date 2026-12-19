@@ -5,8 +5,8 @@
     "zh": "DSH 旗舰工作台插件套件"
   },
   "description": {
-    "en": "Curated DeepSeek Harness workbench plugins: unified WeChat/WeCom IM, local+AI code security audit, HITL SaaS browser workspace, and GitHub encrypted workspace.",
-    "zh": "DeepSeek Harness 旗舰场景插件套件：统一微信/企微 IM、代码安全审计修复闭环、人机协同 SaaS 浏览器与 GitHub 加密工作区。"
+    "en": "Curated DeepSeek Harness workbench plugins: unified WeChat/WeCom IM, local+AI code security audit, session-native Live Web interactive browser, and GitHub encrypted workspace.",
+    "zh": "DeepSeek Harness 旗舰场景插件套件：统一微信/企微 IM、代码安全审计修复闭环、会话原生实时网页（Live Web）与 GitHub 加密工作区。"
   },
   "metadata": {
     "categories": {
@@ -24,8 +24,8 @@
       },
       "browser": {
         "title": {
-          "en": "Browser & SaaS",
-          "zh": "浏览器与 SaaS"
+          "en": "Live Web & Browser",
+          "zh": "实时网页与浏览器"
         }
       },
       "workspace": {
@@ -122,11 +122,11 @@
       "versions": [
         {
           "version": "0.2.0",
-          "publishTimestamp": 1796714883,
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
+            "commit": "2e86ea0985e22b98d99be1db4f554aa9e0f042e5",
             "path": "plugins/im"
           },
           "engines": {
@@ -175,7 +175,7 @@
       "versions": [
         {
           "version": "0.19.0",
-          "publishTimestamp": 1796714883,
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "npm"
           },
@@ -186,37 +186,37 @@
       ]
     },
     {
-      "name": "@shamcleren/dsh-saas-browser-workspace",
+      "name": "@shamcleren/dsh-live-web",
       "title": {
-        "en": "SaaS Browser Workspace",
-        "zh": "SaaS 人机协同浏览器工作台"
+        "en": "Live Web",
+        "zh": "实时网页（Live Web）"
       },
       "description": {
-        "en": "Filter and compare captured SaaS records in chat. Pick one for the agent to inspect, take over the live page or review a change before it runs.",
-        "zh": "在对话中筛选、对比已读取的 SaaS 记录，选好再让 Agent 查看详情。支持实时接管原网页和逐项确认变更。"
+        "en": "Open any live HTTPS website right inside chat as an interactive data-bound UI—no MCP or pre-config needed. Handles login takeover and per-action write approval inline.",
+        "zh": "在对话里直接打开任意实时 HTTPS 网页并渲染开放式数据绑定交互界面，无需 MCP 或预配站点；登录接管与写操作审批自然融入当前会话。"
       },
       "author": "shamcleren",
-      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/saas-browser-workspace#readme",
+      "homepage": "https://github.com/shamcleren/dsh-plugins/tree/main/plugins/live-web#readme",
       "repository": {
         "url": "https://github.com/shamcleren/dsh-plugins",
-        "directory": "plugins/saas-browser-workspace"
+        "directory": "plugins/live-web"
       },
       "metadata": {
         "category": "browser",
         "keywords": [
           "browser",
-          "saas",
+          "live-web",
+          "web",
+          "genui",
           "filter",
           "compare",
           "cdp",
           "hitl",
           "approval",
-          "automation",
-          "workspace"
+          "automation"
         ],
         "labels": [
-          "flagship",
-          "experimental"
+          "flagship"
         ],
         "sortKeys": {
           "recommended": 3
@@ -224,13 +224,13 @@
       },
       "versions": [
         {
-          "version": "0.8.1",
-          "publishTimestamp": 1797064974,
+          "version": "0.1.0",
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "636806c488157b7b154c5d93e30cc57f1b217fc8",
-            "path": "plugins/saas-browser-workspace"
+            "commit": "2e86ea0985e22b98d99be1db4f554aa9e0f042e5",
+            "path": "plugins/live-web"
           },
           "engines": {
             "dsh": "0.2.1-rc.5"
@@ -273,11 +273,11 @@
       "versions": [
         {
           "version": "0.4.0",
-          "publishTimestamp": 1796714883,
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
+            "commit": "2e86ea0985e22b98d99be1db4f554aa9e0f042e5",
             "path": "plugins/github-workspace"
           },
           "engines": {
@@ -321,11 +321,11 @@
       "versions": [
         {
           "version": "0.2.0",
-          "publishTimestamp": 1796714883,
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
+            "commit": "2e86ea0985e22b98d99be1db4f554aa9e0f042e5",
             "path": "plugins/web-search"
           },
           "engines": {
@@ -367,11 +367,11 @@
       "versions": [
         {
           "version": "0.2.13",
-          "publishTimestamp": 1796714883,
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
+            "commit": "2e86ea0985e22b98d99be1db4f554aa9e0f042e5",
             "path": "plugins/wecom-tools"
           },
           "engines": {
@@ -415,11 +415,11 @@
       "versions": [
         {
           "version": "0.5.0",
-          "publishTimestamp": 1796714883,
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
+            "commit": "2e86ea0985e22b98d99be1db4f554aa9e0f042e5",
             "path": "plugins/marketplace"
           },
           "engines": {
@@ -463,11 +463,11 @@
       "versions": [
         {
           "version": "0.3.0",
-          "publishTimestamp": 1796714883,
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
+            "commit": "2e86ea0985e22b98d99be1db4f554aa9e0f042e5",
             "path": "plugins/dsh-pet"
           },
           "engines": {
@@ -511,11 +511,11 @@
       "versions": [
         {
           "version": "0.1.11",
-          "publishTimestamp": 1796714883,
+          "publishTimestamp": 1797697213,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "ae8aad117407917ef517da40260f6f17d8b8ec90",
+            "commit": "2e86ea0985e22b98d99be1db4f554aa9e0f042e5",
             "path": "plugins/desktop-share"
           },
           "engines": {
