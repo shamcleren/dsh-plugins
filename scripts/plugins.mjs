@@ -11,7 +11,8 @@ import { retiredPlugins } from './retired-plugins.mjs'
 const repository = repositoryRoot
 const packagePattern = /^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const installedRetirementsForIm = manifest => retiredPlugins.filter(entry => entry.replacement === 'im' && Object.hasOwn(manifest?.dependencies ?? {}, entry.package))
+const installedReplacedRetirements = (manifest, replacementId) => retiredPlugins.filter(entry =>
+  entry.replacement && (!replacementId || entry.replacement === replacementId) && Object.hasOwn(manifest?.dependencies ?? {}, entry.package))
 
 async function optionalFile(path) {
   try {
@@ -43,8 +44,8 @@ async function readCatalog(repo) {
 
 async function catalogEntry(repo, name, allowRetired = false) {
   const plugins = [...await readCatalog(repo), ...(allowRetired ? retiredPlugins : [])]
-  const legacyIm = ['wechat', 'wecom-aibot', '@shamcleren/dsh-wechat', '@shamcleren/dsh-wecom-aibot'].includes(name)
-  const id = name === 'marketplace' ? 'trusted-marketplace' : legacyIm && !allowRetired ? 'im' : name
+  const legacy = !allowRetired ? retiredPlugins.find(entry => entry.replacement && (entry.id === name || entry.package === name)) : undefined
+  const id = name === 'marketplace' ? 'trusted-marketplace' : legacy ? legacy.replacement : name
   const entries = plugins.filter(entry => entry.id === id || entry.package === id)
   if (entries.length !== 1) throw new Error('Choose a plugin name. Available: ' + plugins.map(entry => entry.id === 'trusted-marketplace' ? 'marketplace' : entry.id).join(', '))
   const entry = entries[0]
@@ -147,12 +148,12 @@ export async function managePlugin({ action, plugin, source = false, repo = repo
     return
   }
   const entry = await catalogEntry(repo, plugin, action === 'remove')
-  if (action === 'install' && entry.id === 'im') {
+  if (action === 'install') {
     const installed = await optionalFile(manifestPath)
-    const legacy = installedRetirementsForIm(installed ? JSON.parse(installed.toString('utf8')) : undefined)
+    const legacy = installedReplacedRetirements(installed ? JSON.parse(installed.toString('utf8')) : undefined, entry.id)
     if (legacy.length) {
-      if (source) throw new Error('Use dhp update to consolidate legacy IM plugins with a verified catalog release')
-      log('Combining legacy IM plugins through the transactional dhp update; existing channel settings are retained.')
+      if (source) throw new Error('Use dhp update to migrate retired plugins with a verified catalog release')
+      log('Migrating retired plugins to ' + entry.id + ' through the transactional dhp update; existing settings and data are retained.')
       await execute(process.execPath, [join(repo, 'scripts/dhp.mjs'), '--dir', root, 'update'], { cwd: repo, env })
       return
     }
@@ -235,8 +236,8 @@ export async function updateInstalledPlugins({ source = false, repo = repository
   const installation = await readInstallation(directory, repo)
   log('DSH profile: ' + installation.profile)
   const installed = await optionalFile(join(installation.profile, 'package.json'))
-  if (installedRetirementsForIm(installed ? JSON.parse(installed.toString('utf8')) : undefined).length) {
-    if (source) throw new Error('Use dhp update to consolidate legacy IM plugins with a verified catalog release')
+  if (installedReplacedRetirements(installed ? JSON.parse(installed.toString('utf8')) : undefined).length) {
+    if (source) throw new Error('Use dhp update to migrate retired plugins with a verified catalog release')
     await execute(process.execPath, [join(repo, 'scripts/dhp.mjs'), '--dir', installation.root, 'update'], { cwd: repo, env: { ...process.env, DSH_HOME: installation.dshHome } })
     return
   }

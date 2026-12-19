@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { releaseArtifact, placeBundle } from './plugins.mjs'
 import { installedRetirements } from './retired-plugins.mjs'
 import { captureLegacyIm, applyLegacyIm } from './im-migration.mjs'
+import { captureLegacyLiveWeb, applyLegacyLiveWeb } from './live-web-migration.mjs'
 
 const journalName = '.dhp-profile-update.json'
 const owner = 'dhp-profile-update-v1'
@@ -323,6 +324,7 @@ export async function prepareHomeProfile({ root, home, repo, runtime, release, n
     // later whole-document write would restore retired rows and lose IM flags.
     if (presetPatch !== undefined) await writeFile(join(stagedProfile, 'cordis.patch.yml'), presetPatch, { mode: 0o600 })
     const legacyIm = await captureLegacyIm(stagedProfile, manifest, runtime)
+    const legacyLiveWeb = await captureLegacyLiveWeb(stagedProfile, manifest, runtime)
     if (retirements.length) {
       log('Removing retired repository plugins (data retained): ' + retirements.map(entry => entry.id).join(', '))
       await execute(nodeExecutable, [cli, 'plugin', '--profile', 'web', '--config.ignore-scripts=true', 'remove', ...retirements.map(entry => entry.package)], { cwd: runtime, env: buildEnv })
@@ -330,6 +332,7 @@ export async function prepareHomeProfile({ root, home, repo, runtime, release, n
     if (artifacts.length || retainedLinks.length) await execute(nodeExecutable, [cli, 'plugin', '--profile', 'web', '--config.ignore-scripts=true', 'add', ...artifacts, ...retainedLinks.map(({ name, target }) => name + '@link:' + target), '--save-exact'], { cwd: runtime, env: buildEnv })
     for (const { entry } of replacements) if (!Object.hasOwn(manifest?.dependencies ?? {}, entry.package)) await placeBundle(join(stagedProfile, 'package.json'), entry)
     await applyLegacyIm(stagedProfile, legacyIm, runtime)
+    await applyLegacyLiveWeb(stagedProfile, legacyLiveWeb, runtime)
     // Explicit add refreshes pnpm's relative lock entry for staging. Absolute
     // links remain valid when this staged profile is published at its final path.
     for (const { name, target } of retainedLinks) {

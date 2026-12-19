@@ -22,7 +22,7 @@ test('workbench compositions reference only published catalog plugins and can be
   assert.match(lines.join('\n'), /远程开发工作台/)
   assert.match(lines.join('\n'), /安全审计闭环工作台/)
   assert.match(lines.join('\n'), /资料简报工作台/)
-  assert.match(lines.join('\n'), /企业协同与 SaaS 代理工作台/)
+  assert.match(lines.join('\n'), /企业协同与实时网页工作台/)
 })
 
 test('mode plans describe preparation and never initialize the requested directory', async () => {

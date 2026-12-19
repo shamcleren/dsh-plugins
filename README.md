@@ -4,19 +4,19 @@
 
 | 你想做什么 | 从这里开始 | 谁来做决定 |
 | --- | --- | --- |
-| 找到值得跟进的工单 | [SaaS 工作台](plugins/saas-browser-workspace/README.md)在对话中展示已读取的记录，支持边筛边比 | 你选定一条，Agent 再查看详情。登录由你完成，登记的网页变更逐项确认 |
+| 在对话里看任意网页并互动 | [实时网页（Live Web）](plugins/live-web/README.md)免 MCP/免预配直接打开任意 HTTPS 网页并生成对话内交互视图 | 你直接筛选、对比或推演；遇到登录自动接管，非只读变更逐项确认 |
 | 在手机上跟进开发任务 | [IM 工作台](plugins/im/README.md)把微信或企业微信接到 DSH 会话 | 你在消息中补充信息、处理审批、接收结果 |
 | 从扫描结果跟进修复 | [代码安全扫描](plugins/security-scan/README.md)给出规则证据，支持 AI 复核和修复后复扫 | 你选择要复核或修复的问题，可选接入 GitHub 工作区和 IM 通知 |
 
-### 先试一次工单筛选
+### 先试一次实时网页交互
 
-> 帮我列出待处理的工单，等我选一条再查详情。
+> 打开 https://desk.example.test/issues，帮我按优先级分诊待处理工单，做成可筛选、可对比的交互视图。
 
-在结果里点击「支付」，选两条工单对比。**直到你点「让 Agent 查看」，这几次筛选和对比都只在本机完成。** 对接真实门户时，需要先配置站点的卡片和字段选择器。
+无需提前配置站点或点名插件，发网址即可自然生效。在结果里切视图、拖动滑块推演、按标签筛选或选两条对比——**本地交互零模型往返，只有触发写操作时才在输入框上方浮出截图与参数确认卡。**
 
-[![SaaS 工作台离线示例，在对话中筛选支付工单并比较两条故障](docs/plugins/saas-compare.png)](plugins/saas-browser-workspace/README.md#离线体验)
+[![实时网页离线示例，在对话中筛选支付工单并比较两条故障](docs/plugins/saas-compare.png)](plugins/live-web/README.md#离线体验)
 
-[运行离线示例](plugins/saas-browser-workspace/README.md#离线体验) · [接入一个站点](plugins/saas-browser-workspace/README.md#安装与配置) · [查看所有插件](#插件矩阵)
+[运行离线示例](plugins/live-web/README.md#离线体验) · [安装与快速开始](plugins/live-web/README.md#安装与升级) · [查看所有插件](#插件矩阵)
 
 ---
 
@@ -48,7 +48,7 @@ make init                     # Linux 安装 Web 版；macOS 额外构建可选�
 ./dhp restart                 # 启动或热重启 DSH
 ```
 
-> 常用场景 ID：`remote-development`（远程开发）、`devsecops-workbench`（安全审计闭环）、`research-briefing`（资料简报）、`enterprise-ops`（企微协同 + SaaS 浏览器代理）。支持 `--dry-run` 先行预览，不自动修改你的模型、凭据或定时任务。更多安装选项（`WEB_ONLY=1`、自定义 `DIR`、故障续装与 `dhp gc`）见 [安装选项](docs/installation.md)。
+> 常用场景 ID：`remote-development`（远程开发）、`devsecops-workbench`（安全审计闭环）、`research-briefing`（资料简报）、`enterprise-ops`（企微协同 + 实时网页）。支持 `--dry-run` 先行预览，不自动修改你的模型、凭据或定时任务。更多安装选项（`WEB_ONLY=1`、自定义 `DIR`、故障续装与 `dhp gc`）见 [安装选项](docs/installation.md)。
 
 ---
 
@@ -58,7 +58,7 @@ make init                     # Linux 安装 Web 版；macOS 额外构建可选�
 | --- | --- | --- |
 | **工作台** | `im` | [统一管理个人微信与企微机器人、共享会话、审批、跨平台 `im_notify` 与远程部署](plugins/im/README.md) |
 | **工作台** | `security-scan` | [Python/Go/JS 安全扫描、证据化 AI 审计、修复复扫闭环与可选 IM/GitHub 联动](plugins/security-scan/README.md) |
-| **工作台** | `saas-browser-workspace` | [在对话中筛选和对比记录，按需接管原网页，逐项确认变更](plugins/saas-browser-workspace/README.md) |
+| **工作台** | `live-web` | [免 MCP 在对话里直接打开任意实时 HTTPS 网页，开放式数据绑定交互视图、登录接管与逐项审批（原 `saas-browser-workspace`）](plugins/live-web/README.md) |
 | **协同基座** | `github-workspace` | [自动准备 `gh` CLI、按组织接入仓库、`git-crypt` 加密解锁、按仓库并发锁与自动同步](plugins/github-workspace/README.md) |
 | **轻能力包** | `web-search` | [免 API Key 的 Exa 联网搜索与正文读取，支持自定义 MCP 端点与高可用重连](plugins/web-search/README.md) |
 | **轻能力包** | `wecom-tools` | [企业微信文档、智能表格、日程、会议、待办与群聊摘要办公 Skill](plugins/wecom-tools/README.md) |

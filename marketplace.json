@@ -130,19 +130,19 @@
       "sourceLock": "artifacts/locks/cff894f236d2650615358a4b07a1950d4f9c56ae4db71c35715cd12ad6c82b77.yaml"
     },
     {
-      "id": "saas-browser-workspace",
-      "package": "@shamcleren/dsh-saas-browser-workspace",
-      "name": "SaaS Browser Workspace",
-      "description": "在对话中筛选、对比已读取的 SaaS 记录，选好再让 Agent 查看详情。支持实时接管原网页和逐项确认变更。",
+      "id": "live-web",
+      "package": "@shamcleren/dsh-live-web",
+      "name": "Live Web",
+      "description": "在对话里直接打开任意实时 HTTPS 网页并渲染开放式数据绑定交互界面，无需 MCP 或预配站点；登录接管与写操作审批自然融入当前会话。",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
-      "version": "0.8.1",
-      "sourceDigest": "8e6751ce090e5f0a5b5a570908fe8566da06d037bff872a36f8076f18f4bc62e",
-      "sourceLock": "artifacts/locks/3e833959cf94111109ee344da4d33f32d2f2a0fff5629261f1792b43dccd24b9.yaml",
+      "version": "0.1.0",
+      "sourceDigest": "783d4ad064e5406373ad8c6398f09e6d80cdfccaa52ca6e0b15a5dc39d314b8b",
+      "sourceLock": "artifacts/locks/605fd8c5c3d17ecd5115a611648a8aa3b74f93d1ac59d6cfa9025e5706650dc9.yaml",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-saas-browser-workspace-0.8.1.tgz",
-        "size": 424787,
-        "sha256": "4124675e9ce9bcaeb7b10a5197590fa01f2d7494718220efd46421d66329fbe6"
+        "path": "artifacts/shamcleren-dsh-live-web-0.1.0.tgz",
+        "size": 466703,
+        "sha256": "286d9a63e066bb24cfc5e508f0fe18005c0c64e436ebabe8aea406b80c5b986b"
       }
     }
   ]

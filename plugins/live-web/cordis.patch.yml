@@ -1,0 +1,5 @@
+- insert:
+    - id: live-web-browser
+      name: '@anweat/dsh-browser'
+    - id: live-web
+      name: '@shamcleren/dsh-live-web'

@@ -36,16 +36,16 @@ const PLUGIN_CATALOG_META = {
     },
     keywords: ['security', 'sast', 'semgrep', 'gitleaks', 'osv', 'devsecops', 'audit', 'sarif'],
   },
-  'saas-browser-workspace': {
+  'live-web': {
     category: 'browser',
     rank: 3,
-    labels: ['flagship', 'experimental'],
-    title: { en: 'SaaS Browser Workspace', zh: 'SaaS 人机协同浏览器工作台' },
+    labels: ['flagship'],
+    title: { en: 'Live Web', zh: '实时网页（Live Web）' },
     description: {
-      en: 'Filter and compare captured SaaS records in chat. Pick one for the agent to inspect, take over the live page or review a change before it runs.',
-      zh: '在对话中筛选、对比已读取的 SaaS 记录，选好再让 Agent 查看详情。支持实时接管原网页和逐项确认变更。',
+      en: 'Open any live HTTPS website right inside chat as an interactive data-bound UI—no MCP or pre-config needed. Handles login takeover and per-action write approval inline.',
+      zh: '在对话里直接打开任意实时 HTTPS 网页并渲染开放式数据绑定交互界面，无需 MCP 或预配站点；登录接管与写操作审批自然融入当前会话。',
     },
-    keywords: ['browser', 'saas', 'filter', 'compare', 'cdp', 'hitl', 'approval', 'automation', 'workspace'],
+    keywords: ['browser', 'live-web', 'web', 'genui', 'filter', 'compare', 'cdp', 'hitl', 'approval', 'automation'],
   },
   'github-workspace': {
     category: 'workspace',
@@ -204,14 +204,14 @@ export async function buildMarketIndex({
       zh: 'DSH 旗舰工作台插件套件',
     },
     description: {
-      en: 'Curated DeepSeek Harness workbench plugins: unified WeChat/WeCom IM, local+AI code security audit, HITL SaaS browser workspace, and GitHub encrypted workspace.',
-      zh: 'DeepSeek Harness 旗舰场景插件套件：统一微信/企微 IM、代码安全审计修复闭环、人机协同 SaaS 浏览器与 GitHub 加密工作区。',
+      en: 'Curated DeepSeek Harness workbench plugins: unified WeChat/WeCom IM, local+AI code security audit, session-native Live Web interactive browser, and GitHub encrypted workspace.',
+      zh: 'DeepSeek Harness 旗舰场景插件套件：统一微信/企微 IM、代码安全审计修复闭环、会话原生实时网页（Live Web）与 GitHub 加密工作区。',
     },
     metadata: {
       categories: {
         channels: { title: { en: 'Messaging & Channels', zh: '消息与渠道' } },
         security: { title: { en: 'Security & Audit', zh: '安全审计' } },
-        browser: { title: { en: 'Browser & SaaS', zh: '浏览器与 SaaS' } },
+        browser: { title: { en: 'Live Web & Browser', zh: '实时网页与浏览器' } },
         workspace: { title: { en: 'Workspace & Git', zh: '工作区与代码' } },
         productivity: { title: { en: 'Productivity & Desktop', zh: '办公与桌面' } },
       },

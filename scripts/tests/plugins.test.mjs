@@ -104,6 +104,17 @@ test('legacy IM install aliases delegate to the whole-profile transaction before
   assert.equal(f.calls[0].args.at(-1), 'update')
 })
 
+test('legacy saas-browser-workspace install alias delegates to transactional dhp update when installed', async t => {
+  const f = await fixture(t, 'live-web'), manifestPath = join(f.profile, 'package.json'), manifest = await json(manifestPath)
+  manifest.dependencies['@shamcleren/dsh-saas-browser-workspace'] = '0.8.1'
+  manifest.dsh.profile.bundles.push('@shamcleren/dsh-saas-browser-workspace')
+  await writeFile(manifestPath, JSON.stringify(manifest))
+  await managePlugin({ ...f.options, action: 'install', plugin: 'saas-browser-workspace' })
+  assert.equal(f.calls.length, 1)
+  assert.equal(f.calls[0].command, process.execPath)
+  assert.deepEqual(f.calls[0].args, [join(f.repo, 'scripts/dhp.mjs'), '--dir', f.options.directory, 'update'])
+})
+
 test('remove uses the supported pnpm config flag and leaves other plugins intact', async t => {
   const f = await fixture(t)
   await managePlugin({ ...f.options, action: 'install' })
