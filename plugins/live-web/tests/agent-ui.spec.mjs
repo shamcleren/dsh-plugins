@@ -5,8 +5,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'tsdown'
 import { chromium } from 'playwright'
-import { beforeAll, beforeEach, afterAll, afterEach, expect, it } from 'vitest'
+import { beforeAll, beforeEach, afterAll, afterEach, expect, it, vi } from 'vitest'
 import config from '../tsdown.client.config.ts'
+import { apply as applyWorkspace } from '../src/agent-workspace.ts'
+const transport = vi.hoisted(() => ({}))
+vi.mock('../src/web.ts', () => ({ registerRpc: (_ctx, _channel, handler) => { transport.handler = handler } }))
 let directory, server, browser, page, origin
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'live-web-ui-'))
@@ -399,6 +402,30 @@ it('renders Data-Bound GenUI dashboard in chat, escapes untrusted markdown, disp
   expect(await historical.getByRole('button', { name: '侧栏面板', exact: true }).isEnabled()).toBe(true)
 }, 15_000)
 
+it('keeps the view switch, filter and records usable in a narrow dark chat column', async () => {
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await page.goto(origin + '/?snapshot')
+  await page.addStyleTag({ content: '#root{width:320px;--dsw-alias-bg-layer-1:#191e29;--dsw-alias-label-primary:#f0f4ff;--dsw-alias-link:#8faaff}' })
+  const chat = page.locator('.lw-chat[data-snapshot=live]')
+  const header = chat.locator('.lw-topbar')
+  const filter = chat.getByPlaceholder('在当前表格中过滤…')
+  await filter.waitFor()
+  expect(await header.getByRole('button', { name: '智能视图', pressed: true }).count()).toBe(1)
+  expect(await chat.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(await filter.evaluate(el => getComputedStyle(el).color !== getComputedStyle(el).backgroundColor)).toBe(true)
+  await filter.fill('初始化助手')
+  await chat.locator('tbody button[aria-expanded=false]').first().click()
+  await chat.locator('tbody button[aria-expanded=true]').waitFor()
+  await screenshot('live-web-narrow-chat')
+  await chat.getByText('卡片流', { exact: true }).click()
+  expect(await filter.isVisible()).toBe(false)
+  await chat.getByText('数据表', { exact: true }).click()
+  expect(await filter.inputValue()).toBe('初始化助手')
+  await header.getByRole('button', { name: '卡片对比' }).click()
+  await chat.getByRole('searchbox').waitFor()
+  expect(await chat.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+}, 15_000)
+
 it('renders structured details Data-Bound GenUI with tabs, fields, gaps callout, and quick URL opener in sidebar', async () => {
   await page.setViewportSize({ width: 520, height: 1000 })
   await page.goto(origin + '/?details-snap')
@@ -447,6 +474,10 @@ it('renders open GenUI specs with live slider+computed formulas, segmented-contr
   await card.getByText('检查项目初始化参数').waitFor()
   expect(await page.evaluate(() => window.reviewUI.calls.filter(c => c.method === 'followup').length)).toBe(0)
 
+  // Malformed keyvalue without pairs is safely repaired/dropped instead of crashing ErrorBoundary.
+  expect(await card.getByText('此界面渲染失败').count()).toBe(0)
+  await card.getByText('实时推演').waitFor()
+
   // Submitting form with fill:<ref> routes directly into triggerControl(action='fill') for approval review.
   await card.getByRole('button', { name: '填入控制台（需确认）' }).click()
   await page.waitForFunction(() => window.reviewUI.calls.some(c => c.method === 'triggerControl'))
@@ -459,11 +490,20 @@ it('renders open GenUI specs with live slider+computed formulas, segmented-contr
 }, 15_000)
 
 it('blends into the session composer via SessionWebDock (hidden when idle, inline approval/login) and ComposerWebTrigger', async () => {
-  await page.setViewportSize({ width: 640, height: 900 })
+  await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(origin + '/?dock')
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--dsh-composer-card-max-width', '768px')
+    document.documentElement.style.setProperty('--dsh-composer-side-clearance', '16px')
+    const rootEl = document.getElementById('root')
+    if (rootEl) { rootEl.style.maxWidth = 'none'; rootEl.style.width = '100%' }
+  })
   const dock = page.locator('.lw-session-dock')
-  // Active browser shows compact live strip above composer.
+  // Active browser shows compact live strip aligned to composer max-width (never full-bleed on wide windows).
   await dock.waitFor()
+  const dockBox = await dock.boundingBox()
+  expect(dockBox.width).toBeCloseTo(768, 0)
+  expect(Math.abs((dockBox.x + dockBox.width / 2) - 640)).toBeLessThan(2)
   expect(await dock.getByText('服务市场 · 交互验收').isVisible()).toBe(true)
 
   // Idle session hides the dock completely (zero visual clutter).
@@ -491,4 +531,194 @@ it('blends into the session composer via SessionWebDock (hidden when idle, inlin
   await dock.getByRole('button', { name: '确认并执行' }).click()
   await page.waitForFunction(() => window.reviewUI.calls.some(c => c.method === 'approve'))
   expect(await page.evaluate(() => window.reviewUI.calls.find(c => c.method === 'approve').payload)).toMatchObject({ approvalId })
+
+  // One-click login buttons render inline in SessionWebDock and dispatch loginAction RPC directly without opening a fullscreen modal.
+  await patch({
+    phase: 'human',
+    humanReason: 'login',
+    review: undefined,
+    loginHandoff: {
+      url: 'https://sso.example.test/login',
+      title: 'OA 登录',
+      hasPassword: false,
+      actions: [
+        { ref: 'l0', label: '快速登录', primary: true },
+        { ref: 'l1', label: '切换账号' },
+      ],
+    },
+  })
+  const quickBtn = dock.getByRole('button', { name: '快速登录', exact: true })
+  await quickBtn.waitFor()
+  await quickBtn.click()
+  await page.waitForFunction(() => window.reviewUI.calls.some(c => c.method === 'loginAction'))
+  expect(await page.evaluate(() => window.reviewUI.calls.find(c => c.method === 'loginAction').payload)).toMatchObject({ ref: 'l0' })
 }, 15_000)
+
+// The business page and the chat run in separate Chromium contexts. Only DSH
+// registration and transport are supplied by the harness, not the browser model.
+it('refreshes a real ticket page in the same chat card, with scoped search, data coverage and local state', async () => {
+  const disposers = [], tools = new Map(), calls = []
+  const ctx = await browser.newContext({ serviceWorkers: 'block' })
+  const sitePage = await ctx.newPage()
+  const signal = new AbortController().signal
+  const sessionId = 'ui-review', prompt = vi.fn()
+  const app = createServer((_req, res) => {
+    res.setHeader('content-type', 'text/html;charset=utf-8')
+    res.end(`<!doctype html><title>值班工单</title><main><h1>值班工单</h1>
+      <input type="search" aria-label="搜索工单"><button id="refresh">刷新</button>
+      <table><thead><tr><th>工单</th><th>状态</th><th>优先级</th></tr></thead><tbody></tbody></table>
+      <script>
+        const body = document.querySelector('tbody')
+        const rows = ['支付回调','支付对账','退款'].map((name, i) => '<tr data-row-key="'+i+'"><td>'+name+'</td><td>待处理</td><td>P2</td></tr>')
+        body.innerHTML = rows.join('')
+        document.querySelector('input').onkeydown = e => {
+          if(e.key === 'Enter') body.innerHTML = rows.filter(row => row.includes(e.target.value)).join('')
+        }
+        document.querySelector('button').onclick = () => { body.innerHTML = rows.join('') }
+      </script></main>`)
+  }).listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  vi.stubEnv('DSH_HOME', directory)
+  for (const key of ['DSH_LIVE_WEB_SITE_CONFIG','DSH_LIVE_WEB_SITES_CONFIG','DSH_SAAS_SITE_CONFIG','DSH_SAAS_SITES_CONFIG']) vi.stubEnv(key, '')
+  try {
+    await applyWorkspace({
+      get: () => ({ read: async () => {}, sessionState: () => ({ page: sitePage }), closePage: async () => sitePage.close() }),
+      on: () => {}, agents: { get: () => undefined }, sessionController: { prompt },
+      effect: fn => disposers.push(fn()), tools: { register: tool => tools.set(tool.name, tool) },
+      webServer: { register: () => () => {} }, systemPrompt: { section: () => {} },
+    }, {})
+    const execute = (tool, args) => tools.get(tool).execute(args, { agent: { session: { id: sessionId } }, signal, concludeTurn() {} })
+    const initial = await execute('web_browse', { action: 'open', url: 'http://127.0.0.1:' + app.address().port + '/' })
+    expect(JSON.parse(initial.result).observation.records).toHaveLength(3)
+    const { result } = await execute('web_present', { title: '工单分诊台', spec: { items: [
+      { type: 'stat', label: '紧急工单', value: { $bind: 'metric', bind: { kind: 'records_where', field: 'meta', key: '优先级', equals: 'P1' } } },
+      { type: 'slider', id: 'nodes', label: '节点数', min: 2, max: 20, step: 2, value: 6 },
+      { type: 'segmented-control', id: 'mode', options: ['概览','全部工单'], value: '概览' },
+      { $bind: 'page_search', placeholder: '搜索原站', submitLabel: '站内检索' },
+      { $bind: 'records_table', when: { field: 'mode', op: 'eq', value: '全部工单' } },
+      { $bind: 'page_actions' },
+    ] } })
+    const original = JSON.parse(result).presentation
+    const rpc = (method, payload) => transport.handler(method, payload, signal)
+    await page.exposeFunction('callWorkspace', async (method, payload) => {
+      const result = await rpc(method, payload)
+      calls.push([method, payload, result.ok && result.value === null])
+      if (!result.ok) throw new Error(result.error.code)
+      return result.value
+    })
+    await page.addInitScript(result => {
+      window.liveTest = { result, call: window.callWorkspace }
+    }, result)
+    await page.setViewportSize({ width: 860, height: 1060 })
+    await page.goto(origin + '/?live')
+    await page.addStyleTag({ content: '#root{max-width:780px}' })
+    page.setDefaultTimeout(5500)
+    const chat = page.locator('.lw-chat[data-snapshot=live]')
+    const search = chat.getByPlaceholder('搜索原站')
+    const submit = chat.getByRole('button', { name: '站内检索', exact: true })
+    await chat.getByText('全部工单', { exact: true }).click()
+    await chat.getByRole('slider').press('ArrowRight')
+    const filter = chat.getByPlaceholder('在当前表格中过滤…')
+    const refresh = chat.getByRole('button', { name: '刷新数据', exact: true })
+    expect(await refresh.count()).toBe(1)
+    expect(await chat.locator('.lw-topbar .lw-refresh').isVisible()).toBe(true)
+    const searchBox = await search.boundingBox()
+    const filterBox = await filter.boundingBox()
+    const tableBox = await chat.locator('table').boundingBox()
+    expect(Math.abs(searchBox.y - (await submit.boundingBox()).y)).toBeLessThan(4)
+    expect(tableBox.y - filterBox.y - filterBox.height).toBeLessThan(24)
+    expect(await search.evaluate(el => getComputedStyle(el).borderStyle)).toBe('solid')
+    await filter.fill('支付')
+    await chat.getByRole('button', { name: '工单', exact: true }).click()
+    const first = chat.locator('tbody tr').filter({ hasText: '支付回调' }).first()
+    await first.locator('button[aria-expanded=false]').click()
+    await first.locator('button[aria-expanded=true]').waitFor()
+    await screenshot('live-before')
+    await sitePage.evaluate(() => {
+      const body = document.querySelector('tbody')
+      body.firstElementChild.cells[1].textContent = '已解决'
+      body.prepend(body.lastElementChild)
+    })
+    await first.getByText('已解决').waitFor()
+    expect(await first.locator('button[aria-expanded=true]').count()).toBe(1)
+    expect(await chat.locator('th[aria-sort=ascending]').count()).toBe(1)
+    expect(await filter.inputValue()).toBe('支付')
+    expect(await chat.getByRole('slider').inputValue()).toBe('8')
+    const state = async () => (await rpc('state', { sessionId })).value
+    expect((await state()).presentation.id).toBe(original.id)
+    expect((await state()).observation.id).not.toBe(original.observationId)
+    const stale = await rpc('triggerControl', { sessionId, observationId: original.observationId, ref: original.controls.find(c => c.canClick).ref })
+    expect(stale.error.code).toBe('stale-observation')
+    await screenshot('live-updated')
+    await filter.clear()
+    await search.fill('退款')
+    await submit.click()
+    await page.waitForFunction(() => document.querySelectorAll('.lw-chat tbody tr').length === 1)
+    expect(await chat.locator('tbody').innerText()).toContain('退款')
+    expect(await sitePage.locator('input').inputValue()).toBe('退款')
+    expect(calls.find(([method]) => method === 'searchSite')[1].query).toBe('退款')
+    await screenshot('live-search')
+    await search.fill('不存在')
+    await submit.click()
+    await chat.getByText('当前页面没有可展示的记录。').waitFor()
+    expect((await state()).listing.records).toEqual([])
+    await chat.getByRole('button', { name: '刷新', exact: true }).click()
+    await chat.getByText('支付回调', { exact: true }).first().waitFor()
+    await sitePage.evaluate(() => {
+      document.querySelector('tbody').innerHTML = Array.from({ length: 51 }, (_, i) =>
+        '<tr><td>工单-' + (i + 1) + '</td><td>待处理</td><td>' + (i === 50 ? 'P1' : 'P2') + '</td></tr>').join('')
+    })
+    const more = chat.getByRole('button', { name: '继续读取' })
+    await more.waitFor()
+    expect((await state()).presentation.coverage).toMatchObject({ available: 51, partial: true })
+    expect(await chat.textContent()).toMatch(/紧急工单\s*0\s*·\s*当前已读取 50\/51/)
+    await chat.getByRole('button', { name: '工单', exact: true }).click()
+    const expanded = chat.locator('tbody tr').filter({ has: page.getByText('工单-1', { exact: true }) }).first()
+    await expanded.locator('button[aria-expanded=false]').click()
+    await screenshot('live-partial')
+    await more.click()
+    await chat.getByText('工单-51', { exact: true }).waitFor()
+    expect(await expanded.locator('button[aria-expanded=true]').count()).toBe(1)
+    expect(await chat.locator('th[aria-sort=ascending]').count()).toBe(1)
+    expect((await state()).presentation.coverage.partial).toBe(false)
+    expect((await state()).presentation.records).toHaveLength(51)
+    expect(await chat.getByRole('slider').inputValue()).toBe('8')
+    expect(await chat.textContent()).toMatch(/紧急工单\s*1\s*节点数/)
+    await filter.fill('工单-51')
+    await chat.getByText('记录 51 / 51 · 每组单独排序', { exact: true }).waitFor()
+    await screenshot('live-complete')
+    await page.waitForFunction(() => !document.querySelector('.lw-chat[aria-busy=true]'))
+    await chat.getByRole('button', { name: '刷新数据' }).click()
+    await page.waitForFunction(() => !document.querySelector('.lw-chat[aria-busy=true]'))
+    expect(calls.some(([method,, unchanged]) => method === 'state' && unchanged)).toBe(true)
+    await sitePage.evaluate(() => {
+      document.querySelector('tbody').insertAdjacentHTML('beforeend', Array.from({ length: 150 }, (_, i) =>
+        '<tr><td>工单-' + (52 + i) + '</td><td>待处理</td><td>P2</td></tr>').join(''))
+    })
+    await filter.fill('工单-200')
+    for (const count of [100, 150]) {
+      await chat.getByText(new RegExp('仅统计已读取记录 · ' + count + ' / 201')).waitFor()
+      await more.click()
+    }
+    await chat.getByText('工单-200', { exact: true }).waitFor()
+    expect(await more.count()).toBe(0)
+    expect((await state()).presentation.coverage).toEqual({ available: 201, more: false, partial: true })
+    expect(await filter.inputValue()).toBe('工单-200')
+    expect(prompt).not.toHaveBeenCalled()
+    expect((await state()).presentation.id).toBe(original.id)
+    await sitePage.setContent('<main><input type="password" value="fixture-secret"></main>')
+    await page.locator('.lw-chat[data-snapshot=historical]').waitFor()
+    expect((await state()).phase).toBe('human')
+    expect(await page.getByRole('button', { name: '刷新数据' }).count()).toBe(0)
+    expect((await rpc('searchSite', { sessionId })).error.code).toBe('workspace-busy')
+    expect(JSON.stringify(await state())).not.toContain('fixture-secret')
+  } finally {
+    await page.close()
+    for (const dispose of disposers.reverse()) await dispose?.()
+    await ctx.close()
+    const closed = once(app, 'close')
+    app.close(); app.closeAllConnections()
+    await closed
+    vi.unstubAllEnvs()
+  }
+}, 35_000)

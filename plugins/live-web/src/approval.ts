@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { ElementHandle, Page } from 'playwright'
+import type { ElementHandle, Frame, Page } from 'playwright'
 import type { ActionReview, BrowserArgs, PageField } from './agent-contract.js'
 import type { observePage } from './page-observation.js'
 
-type Snapshot = ReturnType<typeof observePage>
-type Target = Snapshot['controls'][number]
+type RawSnapshot = ReturnType<typeof observePage>
+type Target = RawSnapshot['controls'][number] & { frame?: Frame }
+type Snapshot = Omit<RawSnapshot, 'controls'> & { controls: Target[] }
 type ReviewedAction = ActionReview['action']
 type Handle = ElementHandle<SVGElement | HTMLElement>
 const lifetimeMs = 5 * 60_000
@@ -35,7 +36,8 @@ export class Approvals {
   async prepare(page: Page, target: Target, action: ReviewedAction, args: BrowserArgs, snapshot: () => Promise<Snapshot>, masks: string[]): Promise<void> {
     if (this.pending || !target.approval?.includes(action)) throw new Error('read-only')
     const url = page.url()
-    const handle = await page.locator(target.selector).elementHandle({ timeout: 5000 })
+    const scope = target.frame ?? page
+    const handle = await scope.locator(target.selector).elementHandle({ timeout: 5000 })
     try {
       const value = args.text ?? ''
       const next = action === 'select' ? target.options?.find(option => option.value === value) : undefined
@@ -49,7 +51,11 @@ export class Approvals {
       const before = await this.evidence(page, handle, target, action, url, snapshot)
       const screenshot = await page.screenshot({
         type: 'jpeg', quality: 78, timeout: 5000, caret: 'initial',
-        mask: [...masks, screenshotMasks, ...before.snapshot.controls.filter(control => control.sensitive).map(control => control.selector)].map(selector => page.locator(selector)),
+        mask: [
+          ...masks.map(selector => page.locator(selector)),
+          page.locator(screenshotMasks),
+          ...before.snapshot.controls.filter(control => control.sensitive).map(control => (control.frame ?? page).locator(control.selector)),
+        ],
         maskColor: '#162234',
       })
       const after = await this.evidence(page, handle, target, action, url, snapshot)
@@ -80,11 +86,23 @@ export class Approvals {
   private async evidence(page: Page, handle: Handle, target: Target, action: ReviewedAction, url: string, snapshot: () => Promise<Snapshot>) {
     if (page.isClosed() || page.url() !== url) throw new Error('stale-approval')
     const observed = await snapshot()
-    const current = observed.controls.find(control => control.selector === target.selector)
-    if (page.url() !== url || !current?.approval?.includes(action) || current.label !== target.label || current.value !== target.value
+    const current = observed.controls.find(control => control.selector === target.selector && control.frame === target.frame)
+    if (page.url() !== url || !current?.approval?.includes(action) || current.identity !== target.identity || current.label !== target.label || current.value !== target.value
       || JSON.stringify(current.options) !== JSON.stringify(target.options)) throw new Error('stale-approval')
     const identity = await handle.evaluate((el, selector) => {
-      if (!el.isConnected || document.querySelector(selector) !== el || el.closest('[inert],[aria-disabled=true],dialog:not([open])')) return null
+      const resolveDeep = (root: Document | ShadowRoot, raw: string): Element | null => {
+        const segments = raw.split(' >> ').map(s => s.trim()).filter(Boolean)
+        let scopeRoot: Document | ShadowRoot | null = root
+        let found: Element | null = null
+        for (const seg of segments) {
+          if (!scopeRoot) return null
+          found = scopeRoot.querySelector(seg)
+          if (!found) return null
+          scopeRoot = found.shadowRoot
+        }
+        return found
+      }
+      if (!el.isConnected || resolveDeep(el.ownerDocument, selector) !== el || el.closest('[inert],[aria-disabled=true],dialog:not([open])')) return null
       const input = el as HTMLInputElement
       if (input.disabled || el.matches(':disabled')) return null
       // Attributes, form destination and the observed DOM node are checked again before dispatch.

@@ -1,6 +1,6 @@
 {
   "name": "@shamcleren/dsh-live-web",
-  "version": "0.1.0",
+  "version": "0.1.5",
   "description": "Open any live HTTPS website directly inside chat as an interactive data-bound UI, with in-session login takeover and per-action write approval",
   "type": "module",
   "license": "MIT",

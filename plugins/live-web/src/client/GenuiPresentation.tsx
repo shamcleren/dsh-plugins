@@ -1,9 +1,10 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
-import { ErrorBoundary, GenuiActionContext, GenuiBlock } from '@changfenhuang/dsh-genui/embed'
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type BlockInteractionState, ErrorBoundary, GenuiActionContext, GenuiBlock } from '@changfenhuang/dsh-genui/embed'
 import type { PresentationSnapshot } from '../agent-contract.js'
 import type { AgentTranslate } from '../agent-locales.js'
 import { errorHint } from './agent-errors.js'
-import { compilePresentationToGenui } from './genui-compiler.js'
+import { choiceLabel, compilePresentationToGenui } from './genui-compiler.js'
+import { LiveDataStatus } from './LiveDataStatus.js'
 import { Icon } from './Icon.js'
 import type { workspaceStore } from './workspace-store.js'
 
@@ -46,9 +47,12 @@ function extractSelected(payload: Record<string, unknown>): string[] {
   return []
 }
 
-function firstStringValue(payload: Record<string, unknown>, fields: Record<string, string>): string {
+function submittedValue(payload: Record<string, unknown>, fieldId?: string): string {
+  const fields = extractFields(payload)
+  if (fieldId) return fields[fieldId]?.trim() ?? ''
   if (typeof payload.value === 'string' && payload.value.trim()) return payload.value.trim()
-  for (const val of Object.values(fields)) if (val.trim()) return val.trim()
+  const values = Object.values(fields).map(value => value.trim()).filter(Boolean)
+  if (values.length === 1) return values[0]!
   return ''
 }
 
@@ -62,6 +66,16 @@ export function GenuiPresentation({ snapshot, store, t, live, compact = false, o
   const canAct = live && !!store && storeSnap.connection === 'connected' && !storeSnap.busy
     && state?.phase === 'ready' && !state.agentRunning
 
+  // GenUI tracks expanded rows by array position. A new row must never inherit
+  // an old expansion. Retain drafts, sliders and tabs through structural changes.
+  const interactions = useRef<{ id: string; state: BlockInteractionState }>()
+  const rows = snapshot.records.map(row => row.id)
+  const columns = JSON.stringify([snapshot.id, snapshot.columns])
+  const [layout, setLayout] = useState({ rows, columns, version: 0 })
+  const appendOnly = layout.columns === columns && layout.rows.every((id, i) => id === rows[i])
+  if (!appendOnly || rows.length !== layout.rows.length) {
+    setLayout({ rows, columns, version: layout.version + (appendOnly ? 0 : 1) })
+  }
   const spec = useMemo(
     () => compilePresentationToGenui(snapshot, {
       t,
@@ -90,10 +104,15 @@ export function GenuiPresentation({ snapshot, store, t, live, compact = false, o
       if (action === 'select-records') {
         const selected = extractSelected(payload)
         if (!selected.length) return
+        const recordIds = selected.flatMap(label => {
+          const matches = snapshot.records.filter(row => choiceLabel(snapshot, row) === label)
+          return matches.length === 1 ? [matches[0]!.id] : []
+        })
+        if (recordIds.length !== selected.length) { setError(t('stale')); return }
         run('followup', {
           ...(snapshot.observationId ? { observationId: snapshot.observationId } : {}),
           action: 'select-records',
-          selected,
+          recordIds,
           locale: t('languageCode'),
         })
         return
@@ -103,26 +122,35 @@ export function GenuiPresentation({ snapshot, store, t, live, compact = false, o
         if (!snapshot.observationId || !ref) return
         const control = snapshot.controls.find(c => c.ref === ref)
         if (!control || (!control.canClick && !control.approval?.includes('click'))) return
-        run('triggerControl', { observationId: snapshot.observationId, ref, action: 'click' })
+        run('triggerControl', {
+          observationId: snapshot.observationId,
+          ref,
+          action: 'click',
+          ...(!compact ? { continueAgent: true } : {}),
+        })
         return
       }
       if (action.startsWith('search:')) {
-        const ref = action.slice('search:'.length)
+        const [, ref, fieldId] = action.split(':')
         if (!snapshot.observationId || !ref) return
-        const fields = extractFields(payload)
-        const query = firstStringValue(payload, fields)
+        const query = submittedValue(payload, fieldId)
         if (!query) return
         run('searchSite', { observationId: snapshot.observationId, ref, query })
         return
       }
       if (action.startsWith('fill:') || action.startsWith('select-option:')) {
         const isSelect = action.startsWith('select-option:')
-        const ref = action.slice(isSelect ? 'select-option:'.length : 'fill:'.length)
+        const [, ref, fieldId] = action.split(':')
         if (!snapshot.observationId || !ref) return
-        const fields = extractFields(payload)
-        const text = firstStringValue(payload, fields)
+        const text = submittedValue(payload, fieldId)
         if (!text) return
-        run('triggerControl', { observationId: snapshot.observationId, ref, action: isSelect ? 'select' : 'fill', text })
+        run('triggerControl', {
+          observationId: snapshot.observationId,
+          ref,
+          action: isSelect ? 'select' : 'fill',
+          text,
+          ...(!compact ? { continueAgent: true } : {}),
+        })
         return
       }
       if (action.startsWith('navigate:')) {
@@ -152,12 +180,15 @@ export function GenuiPresentation({ snapshot, store, t, live, compact = false, o
 
   return <div className="lw-genui-wrap" data-live={live}>
     {snapshot.subtitle && <p className="lw-caption lw-genui-subtitle">{snapshot.subtitle}</p>}
-    {snapshot.truncated && <p className="lw-truncated">{t('truncated')}</p>}
+    <LiveDataStatus placement={compact ? 'panel' : 'coverage'} source={snapshot} store={store} observationId={snapshot.observationId} canAct={canAct} t={t}
+      presentationId={live && state?.observation?.id === snapshot.observationId && state?.presentation?.id === snapshot.id ? snapshot.id : undefined} />
     {error && <p className="lw-agent-error" role="alert">{error}</p>}
     <GenuiActionContext.Provider value={handleAction}>
       <ErrorBoundary>
         <GenuiBlock
-          key={snapshot.id}
+          key={layout.version}
+          {...(interactions.current?.id === snapshot.id ? { initialState: interactions.current.state } : {})}
+          onStateSnapshot={state => { interactions.current = { id: snapshot.id, state } }}
           spec={spec}
           stateKey={`live-web:${snapshot.sessionId}:${snapshot.id}`}
           animateEntrance={false}

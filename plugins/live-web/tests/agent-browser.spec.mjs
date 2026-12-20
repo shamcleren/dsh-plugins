@@ -4,7 +4,7 @@ import { readLivePackets } from '../src/client/live-stream.ts'
 import { chromium } from 'playwright'
 import { beforeAll, afterAll, expect, it } from 'vitest'
 import { AgentBrowser, DEFAULT_READ_LABELS } from '../src/agent-browser.ts'
-import { Site } from '../src/site.ts'
+import { createSessionSite, Site } from '../src/site.ts'
 import { startFixture } from '../scripts/fixture.mjs'
 
 let browser, context, page, fixture, adapter
@@ -445,3 +445,342 @@ it('operates any arbitrary website in session mode without CSS selectors, auto-e
     const closed = once(app, 'close'); app.close(); app.closeAllConnections(); await closed
   }
 }, 25_000)
+
+it('executes non-destructive direct UI clicks and modal close icons smoothly while keeping high-risk approval and quick-login handoff', async () => {
+  let quickLoggedIn = false
+  let nonRiskClicks = 0
+  let highRiskClicks = 0
+  let modalClosed = false
+  const app = createServer((req, res) => {
+    const path = new URL(req.url, 'http://127.0.0.1').pathname
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    if (path === '/login') {
+      res.end(`<main><h1>OA 登录</h1><p>检测到已登录账号</p><button id="quick" type="button" onclick="location.href='/console'">快速登录</button><a href="/privacy">隐私协议</a></main>`)
+      return
+    }
+    if (path === '/console') {
+      quickLoggedIn = true
+      res.end(`<main>
+        <h1>研发控制台</h1>
+        <div class="bk-dialog" id="dlg"><i class="bk-dialog-close" style="display:inline-block;width:16px;height:16px" onclick="document.getElementById('dlg').hidden=true;document.getElementById('dlg-state').textContent='closed'"></i><p>Changelog v4.2</p></div>
+        <p id="dlg-state">open</p>
+        <button id="create" type="button" onclick="document.getElementById('status').textContent='created'">新建流水线</button>
+        <button id="nuke" type="button" onclick="document.getElementById('status').textContent='deleted'">删除项目</button>
+        <p id="status">idle</p>
+      </main>`)
+      return
+    }
+    res.end('ok')
+  })
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve))
+  const appOrigin = 'http://127.0.0.1:' + app.address().port
+  const managed = createSessionSite(appOrigin + '/console')
+  const sessionCtx = await browser.newContext()
+  const sessionPage = await sessionCtx.newPage()
+  const sessionAdapter = new AgentBrowser(
+    { read: async () => {}, sessionState: () => ({ page: sessionPage }), closePage: async () => sessionPage.close() },
+    'direct-ui-session',
+    managed.site,
+    undefined,
+    { sessionMode: true, entryUrl: appOrigin + '/login' },
+  )
+  const signal = new AbortController().signal
+  try {
+    // 1. Login page with "快速登录" exposes owner-only quick-login action (excluding footer privacy links) and completes sign-in in one click.
+    const openedLogin = await sessionAdapter.act({ action: 'open', url: appOrigin + '/login' }, signal)
+    expect(openedLogin).toBeUndefined()
+    expect(sessionAdapter.login).toBe(true)
+    const handoff = await sessionAdapter.inspectLoginPage()
+    expect(handoff).toMatchObject({ hasPassword: false, title: '', actions: [{ ref: 'l0', label: '快速登录', primary: true }] })
+
+    let observed = await sessionAdapter.clickLoginAction('l0', signal)
+    expect(quickLoggedIn).toBe(true)
+    expect(sessionAdapter.login).toBe(false)
+    expect(observed?.title || observed?.text).toContain('研发控制台')
+
+    // 2. Framework dialog close icon (i.bk-dialog-close) is observed and safely dismissed without approval.
+    const closeCtrl = observed.controls.find(c => c.label === '关闭弹窗')
+    expect(closeCtrl).toMatchObject({ canClick: true, purpose: 'navigation' })
+    observed = await sessionAdapter.act({ action: 'click', observation_id: observed.id, ref: closeCtrl.ref }, signal)
+    modalClosed = (await sessionPage.locator('#dlg-state').innerText()) === 'closed'
+    expect(modalClosed).toBe(true)
+
+    // 3. Normal non-read-only button ("新建流水线"): Agent act() still requires approval, but user actDirect() clicks immediately!
+    const createCtrl = observed.controls.find(c => c.label === '新建流水线')
+    expect(createCtrl).toMatchObject({ canClick: false, approval: ['click'] })
+    await sessionAdapter.act({ action: 'click', observation_id: observed.id, ref: createCtrl.ref }, signal)
+    expect(sessionAdapter.approvals.review).toMatchObject({ action: 'click', label: '新建流水线' })
+    await sessionAdapter.approvals.clear()
+
+    observed = await sessionAdapter.act({ action: 'observe' }, signal)
+    const createCtrl2 = observed.controls.find(c => c.label === '新建流水线')
+    observed = await sessionAdapter.actDirect({ action: 'click', observation_id: observed.id, ref: createCtrl2.ref }, signal)
+    expect(sessionAdapter.approvals.review).toBeUndefined()
+    nonRiskClicks = (await sessionPage.locator('#status').innerText()) === 'created' ? 1 : 0
+    expect(nonRiskClicks).toBe(1)
+
+    // 4. High-risk destructive button ("删除项目") STILL routes through visual screenshot approval even on actDirect()!
+    const deleteCtrl = observed.controls.find(c => c.label === '删除项目')
+    await sessionAdapter.actDirect({ action: 'click', observation_id: observed.id, ref: deleteCtrl.ref }, signal)
+    expect(sessionAdapter.approvals.review).toMatchObject({ action: 'click', label: '删除项目' })
+    highRiskClicks = (await sessionPage.locator('#status').innerText()) === 'deleted' ? 1 : 0
+    expect(highRiskClicks).toBe(0)
+    await sessionAdapter.approvals.clear()
+  } finally {
+    await sessionAdapter.close()
+    await sessionCtx.close()
+    const closed = once(app, 'close'); app.close(); app.closeAllConnections(); await closed
+  }
+}, 25_000)
+
+it('reads and operates same-origin micro-frontend iframes and open shadow roots in session mode while isolating cross-origin embeds', async () => {
+  const app = createServer((req, res) => {
+    const path = new URL(req.url, 'http://127.0.0.1').pathname
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    if (path === '/iframe-shell') {
+      res.end(`<main><iframe src="/pipeline-inner" style="width:800px;height:400px;border:0"></iframe></main>`)
+      return
+    }
+    if (path === '/pipeline-inner') {
+      res.end(`<main>
+        <h1>全部流水线</h1>
+        <table>
+          <thead><tr><th>流水线名称</th><th>状态</th></tr></thead>
+          <tbody>
+            <tr><td>dsh-plugins-ci</td><td>成功</td></tr>
+            <tr><td>live-web-release</td><td>运行中</td></tr>
+          </tbody>
+        </table>
+        <button id="run-btn" type="button" onclick="document.getElementById('run-state').textContent='triggered'">触发构建</button>
+        <p id="run-state">idle</p>
+      </main>`)
+      return
+    }
+    if (path === '/shadow-shell') {
+      res.end(`<main><wujie-app id="subapp" style="display:block;width:720px;height:380px"></wujie-app>
+        <script>
+          const root = document.getElementById('subapp').attachShadow({ mode: 'open' });
+          root.innerHTML = '<div><h2>Shadow Pipelines</h2><table><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody><tr><td>alpha-job</td><td>OK</td></tr><tr><td>beta-job</td><td>Pending</td></tr></tbody></table><button id="shadow-btn" type="button">刷新列表</button><span id="shadow-out">ready</span></div>';
+          root.getElementById('shadow-btn').addEventListener('click', () => { root.getElementById('shadow-out').textContent = 'refreshed'; });
+        </script></main>`)
+      return
+    }
+    res.end('ok')
+  })
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve))
+  const appOrigin = 'http://127.0.0.1:' + app.address().port
+  const managed = createSessionSite(appOrigin + '/iframe-shell')
+  const sessionCtx = await browser.newContext()
+  const sessionPage = await sessionCtx.newPage()
+  const sessionAdapter = new AgentBrowser(
+    { read: async () => {}, sessionState: () => ({ page: sessionPage }), closePage: async () => sessionPage.close() },
+    'microfrontend-session',
+    managed.site,
+    undefined,
+    { sessionMode: true, entryUrl: appOrigin + '/iframe-shell' },
+  )
+  const signal = new AbortController().signal
+  try {
+    // 1. Same-origin visible iframe table and button are extracted and directly operable.
+    let observed = await sessionAdapter.act({ action: 'open', url: appOrigin + '/iframe-shell' }, signal)
+    expect(observed.recordSource).toBe('table')
+    expect(observed.records.map(r => r.name)).toEqual(['dsh-plugins-ci', 'live-web-release'])
+    expect(observed.document.gaps.some(g => g.kind === 'embedded')).toBe(false)
+    const runCtrl = observed.controls.find(c => c.label === '触发构建')
+    expect(runCtrl).toBeDefined()
+    observed = await sessionAdapter.actDirect({ action: 'click', observation_id: observed.id, ref: runCtrl.ref }, signal)
+    expect(observed.text).toContain('triggered')
+
+    // 2. Large open micro-frontend shadowRoot (e.g. wujie-app) is extracted and directly operable via shadow-piercing selector.
+    observed = await sessionAdapter.act({ action: 'open', url: appOrigin + '/shadow-shell' }, signal)
+    expect(observed.recordSource).toBe('table')
+    expect(observed.records.map(r => r.name)).toEqual(['alpha-job', 'beta-job'])
+    const shadowBtn = observed.controls.find(c => c.label === '刷新列表')
+    expect(shadowBtn).toBeDefined()
+    observed = await sessionAdapter.actDirect({ action: 'click', observation_id: observed.id, ref: shadowBtn.ref }, signal)
+    expect(observed.text).toContain('refreshed')
+  } finally {
+    await sessionAdapter.close()
+    await sessionCtx.close()
+    const closed = once(app, 'close'); app.close(); app.closeAllConnections(); await closed
+  }
+}, 25_000)
+
+it('merges split-header and fixed-column enterprise tables into one clean table with real headers and omits language switches from login handoff', async () => {
+  const app = createServer((req, res) => {
+    const path = new URL(req.url, 'http://127.0.0.1').pathname
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    if (path === '/login') {
+      res.end(`<main><button type="button">快速登录</button><button type="button">简体中文</button></main>`)
+      return
+    }
+    res.end(`<main>
+      <style>.is-hidden .cell{visibility:hidden}</style>
+      <div class="bk-table">
+        <div class="bk-table-header-wrapper">
+          <table><thead><tr><th class="is-hidden"><div class="cell"></div></th><th class="is-hidden"><div class="cell"></div></th><th><div class="cell">状态</div></th><th><div class="cell">创建人</div></th></tr></thead></table>
+        </div>
+        <div class="bk-table-body-wrapper">
+          <table><tbody>
+            <tr><td class="is-hidden"><div class="cell"></div></td><td class="is-hidden"><div class="cell">Build Pipeline A</div></td><td><div class="cell">成功</div></td><td><div class="cell">alice</div></td></tr>
+            <tr><td class="is-hidden"><div class="cell"></div></td><td class="is-hidden"><div class="cell">Deploy Pipeline B</div></td><td><div class="cell">运行中</div></td><td><div class="cell">bob</div></td></tr>
+          </tbody></table>
+        </div>
+        <div class="bk-table-fixed">
+          <div class="bk-table-fixed-header-wrapper">
+            <table><thead><tr><th><div class="cell"></div></th><th><div class="cell">流水线名称</div></th><th class="is-hidden"><div class="cell"></div></th><th class="is-hidden"><div class="cell"></div></th></tr></thead></table>
+          </div>
+          <div class="bk-table-fixed-body-wrapper">
+            <table><tbody>
+              <tr><td><div class="cell"></div></td><td><div class="cell">Build Pipeline A</div></td><td class="is-hidden"><div class="cell"></div></td><td class="is-hidden"><div class="cell"></div></td></tr>
+              <tr><td><div class="cell"></div></td><td><div class="cell">Deploy Pipeline B</div></td><td class="is-hidden"><div class="cell"></div></td><td class="is-hidden"><div class="cell"></div></td></tr>
+            </tbody></table>
+          </div>
+        </div>
+      </div>
+    </main>`)
+  })
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve))
+  const appOrigin = 'http://127.0.0.1:' + app.address().port
+  const managed = createSessionSite(appOrigin + '/list')
+  const sessionCtx = await browser.newContext()
+  const sessionPage = await sessionCtx.newPage()
+  const sessionAdapter = new AgentBrowser(
+    { read: async () => {}, sessionState: () => ({ page: sessionPage }), closePage: async () => sessionPage.close() },
+    'split-table-session', managed.site, undefined, { sessionMode: true, entryUrl: appOrigin + '/list' },
+  )
+  const signal = new AbortController().signal
+  try {
+    await sessionAdapter.act({ action: 'open', url: appOrigin + '/login' }, signal)
+    const handoff = await sessionAdapter.inspectLoginPage()
+    expect(handoff?.actions.map(a => a.label)).toEqual(['快速登录'])
+
+    const observed = await sessionAdapter.act({ action: 'open', url: appOrigin + '/list' }, signal)
+    expect(observed.recordSource).toBe('table')
+    expect(observed.columns).toEqual(['流水线名称', '状态', '创建人'])
+    expect(observed.records.map(r => r.name)).toEqual(['Build Pipeline A', 'Deploy Pipeline B'])
+    const tableBlocks = observed.document.blocks.filter(b => b.kind === 'table')
+    expect(tableBlocks).toHaveLength(1)
+    expect(tableBlocks[0].columns).toEqual(['流水线名称', '状态', '创建人'])
+  } finally {
+    await sessionAdapter.close()
+    await sessionCtx.close()
+    const closed = once(app, 'close'); app.close(); app.closeAllConnections(); await closed
+  }
+}, 20_000)
+
+it('supports hash-route SPAs, compact textarea search bars, pointer launcher tiles, and client-side JS login redirects', async () => {
+  const app = createServer((req, res) => {
+    const path = new URL(req.url, 'http://127.0.0.1').pathname
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    if (path === '/js-redirect') {
+      res.end(`<main><p>Redirecting...</p><script>setTimeout(() => { location.href = '/login'; }, 80)</script></main>`)
+      return
+    }
+    if (path === '/login') {
+      res.end(`<main><h1>Sign In</h1><button type="button" onclick="location.href='/spa?biz=1#/home'">快速登录</button></main>`)
+      return
+    }
+    res.end(`<main>
+      <header><a href="#/home">首页</a><a href="#/events">告警事件</a></header>
+      <div class="search-input-box"><textarea placeholder="搜索 IP、告警ID、策略名" rows="1"></textarea></div>
+      <div class="launcher">
+        <li class="appbtn" style="cursor:pointer" onclick="document.getElementById('out').textContent='opened-app-1'"><span>监控中心</span></li>
+        <li class="appbtn" style="cursor:pointer"><span>日志检索</span></li>
+        <li class="appbtn" style="cursor:pointer"><span>配置平台</span></li>
+      </div>
+      <p id="out">home</p>
+      <script>window.addEventListener('hashchange', () => { document.getElementById('out').textContent = 'route:' + location.hash; });</script>
+    </main>`)
+  })
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve))
+  const appOrigin = 'http://127.0.0.1:' + app.address().port
+  const managed = createSessionSite(appOrigin + '/spa?biz=1#/home')
+  expect(managed.entryUrl).toBe(appOrigin + '/spa?biz=1#/home')
+  const sessionCtx = await browser.newContext()
+  const sessionPage = await sessionCtx.newPage()
+  const sessionAdapter = new AgentBrowser(
+    { read: async () => {}, sessionState: () => ({ page: sessionPage }), closePage: async () => sessionPage.close() },
+    'spa-hash-session', managed.site, undefined, { sessionMode: true, entryUrl: managed.entryUrl },
+  )
+  const signal = new AbortController().signal
+  try {
+    // 1. Client-side JS redirect to /login is caught cleanly as login handoff (no leaked text).
+    const redirected = await sessionAdapter.act({ action: 'open', url: appOrigin + '/js-redirect' }, signal)
+    expect(redirected).toBeUndefined()
+    expect(sessionAdapter.login).toBe(true)
+
+    // 2. Hash-route SPA loads directly, recognizes compact textarea search, hash nav links, and pointer tiles.
+    let observed = await sessionAdapter.clickLoginAction((await sessionAdapter.inspectLoginPage()).actions[0].ref, signal)
+    expect(observed.recordSource).toBe('collection')
+    expect(observed.records.map(r => r.name)).toEqual(['监控中心', '日志检索', '配置平台'])
+    const searchCtrl = observed.controls.find(c => c.purpose === 'search')
+    expect(searchCtrl).toMatchObject({ canFill: true, label: '搜索 IP、告警ID、策略名' })
+    const hashLink = observed.controls.find(c => c.label === '告警事件')
+    expect(hashLink).toMatchObject({ canClick: true, purpose: 'navigation' })
+    observed = await sessionAdapter.act({ action: 'click', observation_id: observed.id, ref: hashLink.ref }, signal)
+    expect(observed.text).toContain('route:#/events')
+  } finally {
+    await sessionAdapter.close()
+    await sessionCtx.close()
+    const closed = once(app, 'close'); app.close(); app.closeAllConnections(); await closed
+  }
+}, 20_000)
+
+it('refuses same-label clicks after reorder, virtual row reuse and node replacement, including owner actions', async () => {
+  await act({ action: 'open' })
+  const markup = '<main><table><tr><th>工单号</th><th>操作</th></tr><tbody>' +
+    ['A', 'B'].map(id => '<tr data-row-key="' + id + '"><td>' + id + '</td><td><button onclick="document.title=this.closest(\'tr\').dataset.rowKey">查看详情</button></td></tr>').join('') + '</tbody></table></main>'
+  for (const change of ['reorder', 'recycle', 'replace']) {
+    await page.setContent(markup)
+    const current = await act({ action: 'observe' })
+    const target = current.controls.find(c => c.label === '查看详情')
+    expect(target).toBeDefined()
+    expect(target).not.toHaveProperty('identity')
+    await page.evaluate(mode => {
+      const body = document.querySelector('tbody:last-child'), first = body.firstElementChild
+      if (mode === 'reorder') body.prepend(body.lastElementChild)
+      if (mode === 'recycle') first.dataset.rowKey = 'C'
+      if (mode === 'replace') first.replaceWith(first.cloneNode(true))
+    }, change)
+    const request = { action: 'click', ref: target.ref, observation_id: current.id }
+    await expect(adapter.actDirect(request, new AbortController().signal)).rejects.toThrow('page-changed-observe-again')
+    await expect(act(request)).rejects.toThrow('page-changed-observe-again')
+    expect(await page.title()).toBe('')
+  }
+}, 15_000)
+
+it('distinguishes mounted, declared and unknown row counts and stops at the per-page limit', async () => {
+  const tab = await context.newPage()
+  const reader = new AgentBrowser(
+    { read: async () => {}, sessionState: () => ({ page: tab }), closePage: async () => tab.close() },
+    'coverage', Site.parse({ name: 'Coverage', url: fixture.origin + '/agents', allowedOrigins: [fixture.origin] }),
+  )
+  try {
+    await reader.act({ action: 'open' }, new AbortController().signal)
+    await tab.setContent('<main><table aria-rowcount="301"><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody>' +
+      Array.from({ length: 201 }, (_, i) => '<tr><td>Issue ' + i + '</td><td>Open</td></tr>').join('') +
+      '</tbody></table></main>')
+    let current = await reader.observe()
+    for (const count of [50, 100, 150, 200]) {
+      if (count > 50) current = await reader.refreshIfChanged(current.id, 'more')
+      expect(current.records).toHaveLength(count)
+      expect(current.coverage).toEqual({ available: 300, partial: true, more: count < 200 })
+    }
+    expect(await reader.refreshIfChanged(current.id, 'more')).toBeUndefined()
+    await tab.locator('tbody').evaluate(body => { body.innerHTML = '' })
+    await tab.locator('table').evaluate(table => { table.setAttribute('aria-rowcount', '-1') })
+    current = await reader.refreshIfChanged(current.id)
+    expect(current.recordsState).toBe('unavailable')
+    expect(current.coverage).toMatchObject({ partial: true, unknownTotal: true, more: false })
+    await tab.locator('table').evaluate(table => {
+      table.removeAttribute('aria-rowcount')
+      table.setAttribute('aria-busy', 'true')
+    })
+    current = await reader.refreshIfChanged(current.id)
+    expect(current.recordsState).toBe('loading')
+    await tab.locator('table').evaluate(table => table.removeAttribute('aria-busy'))
+    current = await reader.refreshIfChanged(current.id)
+    expect(current).toMatchObject({ recordsState: 'empty', records: [], coverage: { available: 0, partial: false } })
+  } finally { await reader.close() }
+}, 15_000)

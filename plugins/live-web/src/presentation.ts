@@ -1,5 +1,6 @@
 import {
-  MetricBind,
+  isHighRiskControlLabel,
+  MetricBind, MAX_RECORDS,
   OpenGenuiSpec,
   PresentationBlueprint,
   PresentationSnapshot,
@@ -87,6 +88,344 @@ function sameOriginHref(raw: unknown, pageUrl: string): string | undefined {
   return undefined
 }
 
+function asNonEmptyString(val: unknown, max = 4000): string | undefined {
+  if (typeof val === 'string') {
+    const trimmed = val.trim()
+    return trimmed ? trimmed.slice(0, max) : undefined
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val)
+  if (typeof val === 'boolean') return String(val)
+  return undefined
+}
+
+function asStringOptions(raw: unknown, max = 40): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const item of raw) {
+    if (out.length >= max) break
+    if (typeof item === 'string' && item.trim()) out.push(item.trim().slice(0, 120))
+    else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>
+      const s = asNonEmptyString(rec.label ?? rec.title ?? rec.name ?? rec.value, 120)
+      if (s) out.push(s)
+    }
+  }
+  return out
+}
+
+function isMetricBindValue(val: unknown): boolean {
+  return !!val && typeof val === 'object' && !Array.isArray(val) && (val as Record<string, unknown>).$bind === 'metric'
+}
+
+function isComputedRefValue(val: unknown): boolean {
+  return !!val && typeof val === 'object' && !Array.isArray(val) && typeof (val as Record<string, unknown>).$computed === 'string'
+}
+
+/**
+ * Normalizes common LLM prop aliases and strictly validates required props for every
+ * allowed `@changfenhuang/dsh-genui/embed` primitive so malformed model specs never trip ErrorBoundary.
+ */
+function finalizeGenuiNode(out: Record<string, unknown>): Record<string, unknown> | undefined {
+  const type = out.type as string
+  switch (type) {
+    case 'text': {
+      const content = asNonEmptyString(out.content ?? out.text ?? out.value, 4000)
+      if (!content) return undefined
+      out.content = content; delete out.text
+      return out
+    }
+    case 'callout': {
+      const content = asNonEmptyString(out.content ?? out.text ?? out.body ?? out.message, 2000)
+      if (!content) return undefined
+      out.content = content; delete out.text; delete out.body; delete out.message
+      return out
+    }
+    case 'hero': {
+      const title = asNonEmptyString(out.title ?? out.name, 200)
+      if (!title) return undefined
+      out.title = title
+      if (out.value !== undefined && !isMetricBindValue(out.value)) {
+        const val = asNonEmptyString(out.value, 120)
+        if (val) out.value = val
+        else delete out.value
+      }
+      return out
+    }
+    case 'stat': {
+      const label = asNonEmptyString(out.label ?? out.title ?? out.name, 120)
+      if (!label) return undefined
+      out.label = label
+      if (!isMetricBindValue(out.value) && !isComputedRefValue(out.value)) {
+        const val = asNonEmptyString(out.value, 120)
+        if (!val) return undefined
+        out.value = val
+      }
+      if (out.spark !== undefined) {
+        const pts = Array.isArray(out.spark) ? out.spark.filter((n): n is number => typeof n === 'number' && Number.isFinite(n)).slice(0, 60) : []
+        if (pts.length >= 2) out.spark = pts
+        else delete out.spark
+      }
+      return out
+    }
+    case 'badge': {
+      const label = asNonEmptyString(out.label ?? out.text ?? out.value, 80)
+      if (!label) return undefined
+      out.label = label; delete out.text
+      return out
+    }
+    case 'progress': {
+      const rawVal = typeof out.value === 'number' ? out.value : typeof out.value === 'string' ? Number(out.value) : NaN
+      if (!Number.isFinite(rawVal)) return undefined
+      out.value = Math.max(0, Math.min(100, rawVal))
+      return out
+    }
+    case 'button':
+    case 'submit': {
+      const label = asNonEmptyString(out.label ?? out.text ?? out.title, 80)
+      if (!label) return undefined
+      out.label = label; delete out.text
+      return out
+    }
+    case 'keyvalue': {
+      const source = Array.isArray(out.pairs) ? out.pairs
+        : Array.isArray(out.items) ? out.items
+          : Array.isArray(out.fields) ? out.fields
+            : Array.isArray(out.entries) ? out.entries
+              : Array.isArray(out.rows) ? out.rows
+                : (out.pairs && typeof out.pairs === 'object' ? Object.entries(out.pairs as Record<string, unknown>).map(([key, value]) => ({ key, value })) : undefined)
+      if (!source) return undefined
+      const pairs = source.flatMap(entry => {
+        if (Array.isArray(entry) && entry.length >= 2) {
+          const k = asNonEmptyString(entry[0], 120)
+          const v = asNonEmptyString(entry[1], 600) ?? '—'
+          return k ? [{ key: k, value: v }] : []
+        }
+        if (!entry || typeof entry !== 'object') return []
+        const rec = entry as Record<string, unknown>
+        const k = asNonEmptyString(rec.key ?? rec.label ?? rec.name ?? rec.title, 120)
+        const v = asNonEmptyString(rec.value ?? rec.val ?? rec.text ?? rec.content, 600) ?? '—'
+        return k ? [{ key: k, value: v }] : []
+      }).slice(0, 40)
+      if (!pairs.length) return undefined
+      out.pairs = pairs
+      delete out.items; delete out.fields; delete out.entries; delete out.rows
+      return out
+    }
+    case 'table': {
+      const rawCols = Array.isArray(out.columns) ? out.columns : Array.isArray(out.headers) ? out.headers : undefined
+      const columns = rawCols ? rawCols.map(c => asNonEmptyString(c, 120) ?? '').filter(Boolean).slice(0, 16) : []
+      if (!columns.length || !Array.isArray(out.rows)) return undefined
+      const rows = out.rows.slice(0, 80).flatMap(row => {
+        if (Array.isArray(row)) {
+          return [Array.from({ length: columns.length }, (_, i) => {
+            const cell = row[i]
+            if (typeof cell === 'number' && Number.isFinite(cell)) return cell
+            if (isComputedRefValue(cell)) return cell
+            return asNonEmptyString(cell, 400) ?? ''
+          })]
+        }
+        if (row && typeof row === 'object') {
+          const rec = row as Record<string, unknown>
+          return [columns.map(col => asNonEmptyString(rec[col], 400) ?? '')]
+        }
+        return []
+      })
+      out.columns = columns
+      out.rows = rows
+      delete out.headers
+      if (Array.isArray(out.details) && out.details.length !== rows.length) delete out.details
+      return out
+    }
+    case 'chart': {
+      const normalizeData = (raw: unknown) => {
+        if (!Array.isArray(raw)) return []
+        return raw.flatMap(entry => {
+          if (!entry || typeof entry !== 'object') return []
+          const rec = entry as Record<string, unknown>
+          const label = asNonEmptyString(rec.label ?? rec.name ?? rec.x, 80)
+          if (!label) return []
+          if (isComputedRefValue(rec.value) || rec.value === null) {
+            return [{ label, value: rec.value, ...(typeof rec.color === 'string' ? { color: rec.color } : {}) }]
+          }
+          const num = typeof rec.value === 'number' ? rec.value : typeof rec.value === 'string' ? Number(rec.value) : NaN
+          if (!Number.isFinite(num)) return []
+          return [{ label, value: num, ...(typeof rec.color === 'string' ? { color: rec.color } : {}) }]
+        }).slice(0, 32)
+      }
+      const data = normalizeData(out.data ?? out.items)
+      const series = Array.isArray(out.series)
+        ? out.series.flatMap(s => {
+            if (!s || typeof s !== 'object') return []
+            const rec = s as Record<string, unknown>
+            const label = asNonEmptyString(rec.label ?? rec.name, 80)
+            const sData = normalizeData(rec.data)
+            return label && sData.length ? [{ label, data: sData, ...(typeof rec.color === 'string' ? { color: rec.color } : {}) }] : []
+          }).slice(0, 8)
+        : []
+      if (!data.length && !series.length) return undefined
+      out.data = data.length ? data : series[0]!.data
+      if (series.length) out.series = series
+      else delete out.series
+      delete out.items
+      return out
+    }
+    case 'grid': {
+      if (!Array.isArray(out.items) || !out.items.length) return undefined
+      const cols = typeof out.cols === 'number' && Number.isFinite(out.cols) ? Math.max(1, Math.min(Math.round(out.cols), 4)) : Math.min(out.items.length, 3)
+      out.cols = cols
+      return out
+    }
+    case 'row':
+    case 'col':
+    case 'card':
+    case 'carousel':
+    case 'accordion':
+    case 'list': {
+      if (!Array.isArray(out.items) || !out.items.length) return undefined
+      return out
+    }
+    case 'tabs': {
+      if (!Array.isArray(out.tabs) || !out.tabs.length) return undefined
+      return out
+    }
+    case 'steps': {
+      const source = Array.isArray(out.steps) ? out.steps : Array.isArray(out.items) ? out.items : undefined
+      if (!source) return undefined
+      const steps = source.flatMap(entry => {
+        if (typeof entry === 'string' && entry.trim()) return [{ title: entry.trim().slice(0, 120) }]
+        if (!entry || typeof entry !== 'object') return []
+        const rec = entry as Record<string, unknown>
+        const title = asNonEmptyString(rec.title ?? rec.label ?? rec.name, 120)
+        if (!title) return []
+        const desc = asNonEmptyString(rec.desc ?? rec.description, 300)
+        return [{ title, ...(desc ? { desc } : {}) }]
+      }).slice(0, 16)
+      if (!steps.length) return undefined
+      out.steps = steps; delete out.items
+      return out
+    }
+    case 'timeline': {
+      const source = Array.isArray(out.items) ? out.items : Array.isArray(out.events) ? out.events : undefined
+      if (!source) return undefined
+      const items = source.flatMap(entry => {
+        if (typeof entry === 'string' && entry.trim()) return [{ title: entry.trim().slice(0, 120) }]
+        if (!entry || typeof entry !== 'object') return []
+        const rec = entry as Record<string, unknown>
+        const title = asNonEmptyString(rec.title ?? rec.label ?? rec.name, 120)
+        if (!title) return []
+        const desc = asNonEmptyString(rec.desc ?? rec.description, 300)
+        const time = asNonEmptyString(rec.time ?? rec.date ?? rec.timestamp, 80)
+        return [{ title, ...(desc ? { desc } : {}), ...(time ? { time } : {}) }]
+      }).slice(0, 24)
+      if (!items.length) return undefined
+      out.items = items; delete out.events
+      return out
+    }
+    case 'blocks': {
+      const source = Array.isArray(out.rows) ? out.rows : Array.isArray(out.items) ? out.items : undefined
+      if (!source) return undefined
+      const rows = source.flatMap(entry => {
+        if (!entry || typeof entry !== 'object') return []
+        const rec = entry as Record<string, unknown>
+        if (!Array.isArray(rec.cells) || !rec.cells.length) return []
+        const cells = rec.cells.slice(0, 24).map(cell => {
+          if (cell === null) return null
+          if (typeof cell === 'string') return cell.slice(0, 80)
+          if (cell && typeof cell === 'object') {
+            const c = cell as Record<string, unknown>
+            const t = asNonEmptyString(c.text ?? c.label, 80)
+            return t ? { ...c, text: t } : null
+          }
+          return asNonEmptyString(cell, 80) ?? null
+        })
+        const label = asNonEmptyString(rec.label, 80)
+        return [{ ...(label ? { label } : {}), cells, ...(typeof rec.color === 'string' ? { color: rec.color } : {}), ...(typeof rec.variant === 'string' ? { variant: rec.variant } : {}) }]
+      }).slice(0, 16)
+      if (!rows.length) return undefined
+      out.rows = rows; delete out.items
+      return out
+    }
+    case 'choices': {
+      const source = Array.isArray(out.items) ? out.items : Array.isArray(out.options) ? out.options : undefined
+      if (!source) return undefined
+      const items = source.flatMap(entry => {
+        if (typeof entry === 'string' && entry.trim()) return [{ label: entry.trim().slice(0, 120) }]
+        if (!entry || typeof entry !== 'object') return []
+        const rec = entry as Record<string, unknown>
+        const label = asNonEmptyString(rec.label ?? rec.title ?? rec.name, 120)
+        if (!label) return []
+        const hint = asNonEmptyString(rec.hint ?? rec.desc ?? rec.description, 200)
+        const meta = asNonEmptyString(rec.meta, 80)
+        return [{
+          label,
+          ...(hint ? { hint } : {}),
+          ...(meta ? { meta } : {}),
+          ...(rec.recommended === true ? { recommended: true } : {}),
+          ...(rec.disabled === true ? { disabled: true } : {}),
+          ...(typeof rec.reason === 'string' ? { reason: rec.reason.slice(0, 160) } : {}),
+        }]
+      }).slice(0, 12)
+      if (!items.length) return undefined
+      out.items = items; delete out.options
+      return out
+    }
+    case 'segmented-control':
+    case 'select':
+    case 'radio': {
+      const options = asStringOptions(out.options ?? out.items)
+      if (!options.length) return undefined
+      out.options = options; delete out.items
+      return out
+    }
+    case 'entity-card': {
+      const name = asNonEmptyString(out.name ?? out.title, 160)
+      if (!name) return undefined
+      out.name = name
+      if (Array.isArray(out.metadata)) {
+        const meta = out.metadata.flatMap(entry => {
+          if (!entry || typeof entry !== 'object') return []
+          const rec = entry as Record<string, unknown>
+          const label = asNonEmptyString(rec.label ?? rec.key ?? rec.name, 80)
+          const value = asNonEmptyString(rec.value, 160)
+          return label && value ? [{ label, value }] : []
+        }).slice(0, 8)
+        if (meta.length) out.metadata = meta
+        else delete out.metadata
+      }
+      return out
+    }
+    case 'popover': {
+      const label = asNonEmptyString(out.label ?? out.title, 80)
+      const content = asNonEmptyString(out.content ?? out.text, 600)
+      if (!label || !content) return undefined
+      out.label = label; out.content = content
+      return out
+    }
+    case 'breadcrumb': {
+      const items = asStringOptions(out.items, 12)
+      if (!items.length) return undefined
+      out.items = items
+      return out
+    }
+    case 'avatar':
+    case 'icon': {
+      const name = asNonEmptyString(out.name, 80)
+      if (!name) return undefined
+      out.name = name
+      return out
+    }
+    case 'checkbox':
+    case 'switch': {
+      const label = asNonEmptyString(out.label ?? out.text, 120)
+      if (!label) return undefined
+      out.label = label
+      return out
+    }
+    default:
+      return out
+  }
+}
+
 function sanitizeNode(raw: unknown, ctx: ActionSanitizeContext, budget: { count: number }, depth: number): Record<string, unknown> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || depth > 8 || budget.count >= 180) return undefined
   const node = raw as Record<string, unknown>
@@ -104,7 +443,8 @@ function sanitizeNode(raw: unknown, ctx: ActionSanitizeContext, budget: { count:
         const validRefs = new Set(ctx.controls.map(c => c.ref))
         copy.refs = v.filter((r): r is string => typeof r === 'string' && validRefs.has(r)).slice(0, 12)
       } else if (k === 'ref' && typeof v === 'string') {
-        if (ctx.controls.some(c => c.ref === v)) copy.ref = v
+        if (!ctx.controls.some(c => c.ref === v)) return undefined
+        copy.ref = v
       } else if (k === 'when' || k === 'enableWhen' || k === 'disabledReason' || k === 'span'
         || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
         || (Array.isArray(v) && v.every(item => typeof item === 'string'))) {
@@ -135,8 +475,11 @@ function sanitizeNode(raw: unknown, ctx: ActionSanitizeContext, budget: { count:
         if (!entry || typeof entry !== 'object') return []
         const rec = entry as Record<string, unknown>
         const safe = sanitizeSessionAction(rec.action, ctx)
-        if (!safe || typeof rec.label !== 'string' || !rec.label.trim()) return []
-        return [{ label: rec.label.slice(0, 60), action: safe, ...(typeof rec.tone === 'string' ? { tone: rec.tone } : {}) }]
+        if (!safe) return []
+        const domControl = safe.startsWith('control:') ? ctx.controls.find(c => c.ref === safe.slice('control:'.length)) : undefined
+        const label = domControl ? domControl.label.slice(0, 60) : (typeof rec.label === 'string' && rec.label.trim() ? rec.label.slice(0, 60) : '')
+        if (!label) return []
+        return [{ label, action: safe, ...(typeof rec.tone === 'string' ? { tone: rec.tone } : {}) }]
       }).slice(0, 4)
       if (acts.length) out.actions = acts
       continue
@@ -151,16 +494,34 @@ function sanitizeNode(raw: unknown, ctx: ActionSanitizeContext, budget: { count:
         const acc = val.flatMap(entry => {
           if (!entry || typeof entry !== 'object') return []
           const rec = entry as Record<string, unknown>
-          if (typeof rec.title !== 'string' || !Array.isArray(rec.items)) return []
-          const children = rec.items.map(c => sanitizeNode(c, ctx, budget, depth + 1)).filter(Boolean)
-          return children.length ? [{ title: rec.title.slice(0, 120), items: children }] : []
+          const title = asNonEmptyString(rec.title ?? rec.label, 120)
+          if (!title) return []
+          const rawChildren = Array.isArray(rec.items) ? rec.items : (asNonEmptyString(rec.content, 2000) ? [{ type: 'text', content: rec.content }] : [])
+          const children = rawChildren.map(c => sanitizeNode(c, ctx, budget, depth + 1)).filter(Boolean)
+          return children.length ? [{ title, items: children }] : []
         }).slice(0, 12)
         if (acc.length) out.items = acc
+      } else if (node.type === 'tabs') {
+        const tabs = val.flatMap(entry => {
+          if (!entry || typeof entry !== 'object') return []
+          const rec = entry as Record<string, unknown>
+          const label = asNonEmptyString(rec.label ?? rec.title, 60)
+          if (!label || !Array.isArray(rec.items)) return []
+          const children = rec.items.map(c => sanitizeNode(c, ctx, budget, depth + 1)).filter(Boolean)
+          return children.length ? [{ label, items: children }] : []
+        }).slice(0, 8)
+        if (tabs.length) out.tabs = tabs
       } else if (node.type === 'list') {
         out.items = val.map(entry => {
           if (typeof entry === 'string') return entry
           if (entry && typeof entry === 'object' && ('type' in entry || '$bind' in entry)) return sanitizeNode(entry, ctx, budget, depth + 1)
-          return entry
+          if (entry && typeof entry === 'object') {
+            const rec = entry as Record<string, unknown>
+            const title = asNonEmptyString(rec.title ?? rec.label ?? rec.name, 200)
+            const desc = asNonEmptyString(rec.desc ?? rec.description, 400)
+            return title ? { title, ...(desc ? { desc } : {}) } : undefined
+          }
+          return undefined
         }).filter(Boolean).slice(0, 40)
       } else if (['row', 'col', 'grid', 'card', 'carousel'].includes(node.type)) {
         out.items = val.map(c => sanitizeNode(c, ctx, budget, depth + 1)).filter(Boolean)
@@ -173,9 +534,10 @@ function sanitizeNode(raw: unknown, ctx: ActionSanitizeContext, budget: { count:
       const tabs = val.flatMap(entry => {
         if (!entry || typeof entry !== 'object') return []
         const rec = entry as Record<string, unknown>
-        if (typeof rec.label !== 'string' || !Array.isArray(rec.items)) return []
+        const label = asNonEmptyString(rec.label ?? rec.title, 60)
+        if (!label || !Array.isArray(rec.items)) return []
         const children = rec.items.map(c => sanitizeNode(c, ctx, budget, depth + 1)).filter(Boolean)
-        return children.length ? [{ label: rec.label.slice(0, 60), items: children }] : []
+        return children.length ? [{ label, items: children }] : []
       }).slice(0, 8)
       if (tabs.length) out.tabs = tabs
       continue
@@ -190,7 +552,12 @@ function sanitizeNode(raw: unknown, ctx: ActionSanitizeContext, budget: { count:
     }
     out[key] = val
   }
-  return out
+  // Enforce DOM-truthful labels for direct webpage controls so untrusted text can never spoof a click target.
+  if ((node.type === 'button' || node.type === 'submit') && typeof out.action === 'string' && out.action.startsWith('control:')) {
+    const domControl = ctx.controls.find(c => c.ref === (out.action as string).slice('control:'.length))
+    if (domControl) out.label = domControl.label.slice(0, 60)
+  }
+  return finalizeGenuiNode(out)
 }
 
 export function sanitizeOpenGenuiSpec(raw: unknown, ctx: ActionSanitizeContext): OpenGenuiSpec | undefined {
@@ -249,16 +616,19 @@ function sanitizeBlueprint(blueprint: PresentationBlueprint | undefined, validRe
   return { ...(blueprint.summary ? { summary: blueprint.summary } : {}), sections }
 }
 
+const UNNAMED_TAG_LABEL = /^(?:a|button|input|textarea|select|div|span|i|svg|li)$/i
 function compactControls(observation?: PageObservation): PresentationControl[] {
   if (!observation) return []
   const picked: PresentationControl[] = []
   const seen = new Set<string>()
   for (const control of observation.controls) {
-    if (control.sensitive || !control.label.trim()) continue
+    const trimmed = control.label.trim()
+    if (control.sensitive || !trimmed || UNNAMED_TAG_LABEL.test(trimmed)) continue
     const interactive = control.canClick || control.purpose === 'search' || !!control.approval?.length
     if (!interactive) continue
     if (seen.has(control.ref)) continue
     seen.add(control.ref)
+    const highRisk = !control.canClick && isHighRiskControlLabel(control.label)
     picked.push({
       ref: control.ref,
       label: control.label.slice(0, 120),
@@ -267,6 +637,8 @@ function compactControls(observation?: PageObservation): PresentationControl[] {
       canClick: control.canClick,
       canFill: control.canFill,
       ...(control.approval?.length ? { approval: control.approval } : {}),
+      ...(highRisk ? { highRisk: true } : {}),
+      ...(control.options?.length ? { options: control.options } : {}),
     })
     if (picked.length >= 32) break
   }
@@ -282,7 +654,7 @@ export function resolvePresentationView(
 ): PresentationView {
   if (requested !== 'auto') return requested
   if (hasOpenSpec || blueprint) return 'genui'
-  if (observation?.records.length) return observation.recordSource === 'selector' ? 'table' : 'dashboard'
+  if (observation?.records.length || observation?.recordSource === 'table') return observation.recordSource === 'selector' ? 'table' : 'dashboard'
   if (observation?.document?.blocks.length) return 'details'
   if (executions.length) return 'results'
   return 'details'
@@ -290,13 +662,11 @@ export function resolvePresentationView(
 
 export function buildPresentationSnapshot(input: BuildPresentationInput): PresentationSnapshot {
   const executions = (input.executions ?? []).slice(0, 20)
-  const source = input.view === 'details'
-    ? (input.details ?? input.observation ?? input.listing)
-    : input.view === 'results'
-      ? (input.observation ?? input.details ?? input.listing)
-      : (input.observation?.records.length ? input.observation : input.listing ?? input.observation ?? input.details)
+  const source = input.observation ?? (input.view === 'details' || input.view === 'results'
+    ? input.details ?? input.listing
+    : input.listing ?? input.details)
   const controls = compactControls(source)
-  const records = (source?.records ?? []).slice(0, 50)
+  const records = (source?.records ?? []).slice(0, MAX_RECORDS)
   const validRefs = new Set(controls.map(c => c.ref))
   const blueprint = sanitizeBlueprint(input.blueprint, validRefs)
   const spec = input.spec !== undefined
@@ -323,6 +693,8 @@ export function buildPresentationSnapshot(input: BuildPresentationInput): Presen
     title,
     ...(subtitle ? { subtitle } : {}),
     ...(summary ? { summary } : {}),
+    ...(source?.coverage ? { coverage: source.coverage } : {}),
+    ...(source ? { recordsState: source.recordsState } : {}),
     truncated: !!source?.truncated || !!source?.document?.truncated,
     ...(blueprint ? { blueprint } : {}),
     ...(spec ? { spec } : {}),
@@ -347,6 +719,7 @@ function norm(value: string): string {
 }
 
 export function resolveMetric(snapshot: PresentationSnapshot, bind: MetricBind): string {
+  if (bind.kind.startsWith('records_') && (snapshot.recordsState === 'loading' || snapshot.recordsState === 'unavailable' && !snapshot.records.length)) return '—'
   switch (bind.kind) {
     case 'records_count':
       return String(snapshot.records.length)

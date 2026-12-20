@@ -8,13 +8,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import { AGENT_CHANNEL, BROWSER_TOOL, VIEW_TOOL, ASK_TOOL, LEGACY_TOOL_NAMES, AgentState, type AgentRemote } from '../agent-contract.js'
+import { AGENT_CHANNEL, BROWSER_TOOL, VIEW_TOOL, ASK_TOOL, LEGACY_TOOL_NAMES, type AgentRemote } from '../agent-contract.js'
 import { agentZh, agentEn, type AgentLocaleKey } from '../agent-locales.js'
 import { FRAME_PATH } from '../live-protocol.js'
 import { readLiveStream } from './live-stream.js'
 import { AgentPanel, BrowserOverlay } from './AgentPanel.js'
 import { ComposerWebTrigger, SessionWebDock } from './SessionDock.js'
 import { ToolCard, ToolLink, turnPresentation } from './ToolCard.js'
+import { readWorkspaceState } from './workspace-store.js'
 import { agentStyles } from './agent-styles.js'
 import { importedStyles } from './styles.js'
 
@@ -39,7 +40,7 @@ export function apply(ctx: Context): void {
       if (!result.ok) throw new Error(result.error.code)
       return result.value
     },
-    state: async (sessionId, signal) => AgentState.parse(await remote.call('state', { sessionId }, signal)),
+    state: readWorkspaceState((...args) => remote.call(...args)),
     live: readLiveStream,
     frame: async (sessionId, signal, approvalId) => {
       const query = new URLSearchParams({ sessionId, ...(approvalId ? { approvalId } : {}) })

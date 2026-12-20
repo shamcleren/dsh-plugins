@@ -16,5 +16,6 @@ const hints: Record<string, AgentLocaleKey> = {
   'result-timeout': 'uncertainHelp', 'execution-journal-unavailable': 'journalHelp',
   'invalid-site': 'invalidSiteHelp', 'config-site-readonly': 'configReadOnlyHelp', 'duplicate-site-id': 'duplicateSiteHelp',
   'unknown-site': 'unknownSiteHelp', 'site-limit': 'siteLimitHelp', 'session-limit': 'sessionLimitHelp',
+  'tls-certificate-error': 'tlsCertError',
 }
 export function errorHint(code: string | undefined, t: AgentTranslate): string { return t(code && hints[code] || 'error') }

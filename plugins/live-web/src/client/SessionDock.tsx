@@ -74,7 +74,22 @@ export function SessionWebDock({ sessionId, remote, t, openPanel, openBrowser }:
         </button>
       </div>
     </div>
-    {login && <p className="lw-caption lw-dock-note">{t('dockLoginNotice')}</p>}
+    {login && state.loginHandoff && state.loginHandoff.actions.length > 0 && <div className="lw-login-card" role="region" aria-label={t('quickLoginTitle')}>
+      <div className="lw-login-head">
+        <strong>{state.loginHandoff.title || t('quickLoginTitle')}</strong>
+        <span className="lw-caption">{t('quickLoginHelp')}</span>
+      </div>
+      <div className="lw-login-actions">
+        {state.loginHandoff.actions.map(action => <button
+          key={action.ref}
+          type="button"
+          className={action.primary ? 'lw-approve' : ''}
+          disabled={connection !== 'connected' || busy}
+          onClick={() => void perform('loginAction', { ref: action.ref, revision: state.revision })}
+        >{action.label}</button>)}
+      </div>
+    </div>}
+    {login && (!state.loginHandoff || !state.loginHandoff.actions.length) && <p className="lw-caption lw-dock-note">{t('dockLoginNotice')}</p>}
     {(error || state.error) && <p className="lw-agent-error" role="alert">{error || errorHint(state.error, t)}</p>}
     {state.review && <ApprovalCard key={state.review.id} review={state.review} remote={remote} sessionId={sessionId} t={t}
       disabled={busy || connection !== 'connected' || state.agentRunning || state.phase !== 'awaiting_approval'}

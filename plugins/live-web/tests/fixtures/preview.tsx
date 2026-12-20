@@ -1,14 +1,12 @@
 import { createRoot } from 'react-dom/client'
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useMemo, useState } from 'react'
 import { AgentState, type AgentRemote, type PresentationSnapshot } from '../../src/agent-contract.js'
 import { agentZh } from '../../src/agent-locales.js'
 import { buildPresentationSnapshot } from '../../src/presentation.js'
 import { agentStyles } from '../../src/client/agent-styles.js'
 import { importedStyles } from '../../src/client/styles.js'
-import { GenuiPresentation } from '../../src/client/GenuiPresentation.js'
-import { QueryResults } from '../../src/client/QueryResults.js'
+import { ToolCard } from '../../src/client/ToolCard.js'
 import { Icon } from '../../src/client/Icon.js'
-import { createWorkspaceStore } from '../../src/client/workspace-store.js'
 
 const t = (key: keyof typeof agentZh) => agentZh[key]
 const gen = '00000000-0000-4000-8000-000000000001'
@@ -125,15 +123,15 @@ interface Scenario {
   tabLabel: string
   prompt: string
   snapshot: PresentationSnapshot
-  compareObs?: typeof ticketObs | typeof catalogObs
+  observation: typeof ticketObs | typeof catalogObs | typeof cloudObs | typeof prObs
 }
 
 const scenarios: Scenario[] = [
   {
     id: 'triage',
     tabLabel: '工单分诊台',
-    prompt: '打开 https://desk.example.test/issues?status=open，帮我梳理待处理工单，挑出最紧急的，顺便能直接筛选或提单。',
-    compareObs: ticketObs,
+    prompt: '帮我看看待处理的工单，哪些需要优先排查？',
+    observation: ticketObs,
     snapshot: buildPresentationSnapshot({
       id: '00000000-0000-4000-8000-000000000101',
       sessionId: 'preview',
@@ -158,7 +156,6 @@ const scenarios: Scenario[] = [
                 value: { $bind: 'metric', bind: { kind: 'records_count' } },
                 title: '2 条 P1 支付故障待优先处理',
                 subtitle: '均集中在晚高峰收银台与结算页，建议先排查回调超时问题。',
-                delta: 'P1 × 2',
                 spark: [2, 3, 5, 4, 6, 6],
                 tone: 'warning',
               },
@@ -186,12 +183,12 @@ const scenarios: Scenario[] = [
             items: [
               {
                 $bind: 'records_choices',
-                title: '建议优先切入哪一条？',
-                prompt: '支持多选对比，提交后 Agent 直接在原页面钻取详情',
+                title: '优先排查哪些工单？',
+                prompt: '可多选，Agent 会逐条查看原网页详情。',
                 mode: 'multi',
                 recommendedIndex: 0,
                 limit: 4,
-                submitLabel: '让 Agent 优先排查所选工单',
+                submitLabel: '排查所选工单',
               },
             ],
           },
@@ -233,7 +230,8 @@ const scenarios: Scenario[] = [
   {
     id: 'quota',
     tabLabel: '配额实时推演',
-    prompt: '打开 https://cloud.example.test/clusters/prod-pay/quota，帮我算算如果大促前扩容到 12–20 个节点大概多少钱，满意的话再申请扩容。',
+    observation: cloudObs,
+    prompt: '大促前把 prod-pay 扩到 12–20 个节点，每月要多花多少钱？',
     snapshot: buildPresentationSnapshot({
       id: '00000000-0000-4000-8000-000000000102',
       sessionId: 'preview',
@@ -264,7 +262,7 @@ const scenarios: Scenario[] = [
                 label: '预计月度总费用',
                 value: '{{monthly_total}}',
                 title: '较当前基线新增 {{delta_cost}} / 月',
-                subtitle: '拖动下方滑块实时推演，零模型往返延迟；确认方案后再向原控制台提交扩容审批。',
+                subtitle: '调整节点数和存储容量即可查看费用变化。',
                 tone: 'accent',
               },
               {
@@ -289,7 +287,7 @@ const scenarios: Scenario[] = [
                 type: 'row',
                 wrap: true,
                 items: [
-                  { type: 'submit', label: '将目标节点数填入控制台（需确认）', action: 'fill:c1', groups: ['nodes'] },
+                  { type: 'submit', label: '将目标节点数填入控制台', action: 'fill:c1', groups: ['nodes'] },
                   { type: 'button', label: '请 Agent 生成大促压测建议', tone: 'ghost', action: 'followup:capacity-plan' },
                 ],
               },
@@ -309,7 +307,8 @@ const scenarios: Scenario[] = [
   {
     id: 'pr',
     tabLabel: 'PR 评审台',
-    prompt: '打开 https://git.example.test/org/pay-core/pull/418，帮我看看 CI 和评审卡在哪一步，准备好了再告诉我。',
+    observation: prObs,
+    prompt: 'PR #418 现在能合并了吗？帮我看看还缺哪一步。',
     snapshot: buildPresentationSnapshot({
       id: '00000000-0000-4000-8000-000000000103',
       sessionId: 'preview',
@@ -369,7 +368,7 @@ const scenarios: Scenario[] = [
                 wrap: true,
                 items: [
                   { type: 'button', label: '在原网页查看 Diff', tone: 'ghost', action: 'control:p1' },
-                  { type: 'submit', label: '填写评审意见（触发审批）', action: 'fill:p3', groups: ['review_note'] },
+                  { type: 'submit', label: '填写评审意见', action: 'fill:p3', groups: ['review_note'] },
                   { type: 'button', label: '批准并合并 · 需确认', tone: 'primary', action: 'control:p2' },
                 ],
               },
@@ -383,8 +382,8 @@ const scenarios: Scenario[] = [
   {
     id: 'catalog',
     tabLabel: '服务目录漫游',
-    prompt: '打开 https://catalog.example.test/services，把核心支付链路上的服务按卡片展示给我翻翻看。',
-    compareObs: catalogObs,
+    prompt: '把核心支付链路上的服务按卡片列出来，方便对比。',
+    observation: catalogObs,
     snapshot: buildPresentationSnapshot({
       id: '00000000-0000-4000-8000-000000000104',
       sessionId: 'preview',
@@ -403,8 +402,8 @@ const scenarios: Scenario[] = [
           {
             type: 'callout',
             tone: 'info',
-            title: '零选择器自动识别',
-            content: '未给该站点写任何 CSS 卡片选择器：工作台自动提取了服务卡片、版本与标签，左右滑动浏览，或切到「卡片对比」两两对照。',
+            title: '对比服务',
+            content: '左右滑动查看服务，或在「卡片对比」里选择两个服务，核对版本和标签。',
           },
         ],
       },
@@ -415,12 +414,10 @@ const scenarios: Scenario[] = [
 function Preview() {
   const [dark, setDark] = useState(false)
   const [activeId, setActiveId] = useState(scenarios[0]!.id)
-  const [compareMode, setCompareMode] = useState(false)
   const [reply, setReply] = useState('')
   const scenario = scenarios.find(s => s.id === activeId) ?? scenarios[0]!
 
-  const { store } = useMemo(() => {
-    const obs = scenario.compareObs ?? scenario.snapshot.records.length ? ticketObs : undefined
+  const remote = useMemo(() => {
     const state = AgentState.parse({
       sessionId: 'preview',
       configured: true,
@@ -434,7 +431,8 @@ function Preview() {
       generation: gen,
       browserReady: true,
       revision: 1,
-      ...(scenario.compareObs ? { listing: scenario.compareObs, observation: scenario.compareObs } : {}),
+      observation: scenario.observation,
+      ...(scenario.observation.records.length ? { listing: scenario.observation } : {}),
       presentation: scenario.snapshot,
     })
     const unsupported = async () => { throw new Error('offline-preview') }
@@ -450,6 +448,10 @@ function Preview() {
           state.revision++
           return
         }
+        if (method === 'refreshPresentation') {
+          setReply('当前为离线演示，使用固定样例数据。连接网页后可以重新读取当前页面。')
+          return
+        }
         if (method === 'searchSite') {
           setReply(`已触发站内实时检索（关键词：「${String(p.query ?? '')}」）→ 正式运行时会直接驱动原网页搜索框并刷新看板。`)
           state.revision++
@@ -457,15 +459,16 @@ function Preview() {
         }
         if (method === 'triggerControl') {
           const ctrl = scenario.snapshot.controls.find(c => c.ref === p.ref)
-          const isApproval = p.action === 'fill' || p.action === 'select' || !!ctrl?.approval?.length
-          setReply(isApproval
+          setReply(ctrl?.highRisk
             ? `拦截非只读操作「${ctrl?.label ?? p.ref}」${p.text ? `（拟填入：${String(p.text)}）` : ''} → 输入框上方会直接浮出原网页冻结截图与参数 Diff，由你点击确认后单次执行。`
-            : `已直接执行安全只读控件「${ctrl?.label ?? p.ref}」→ 正式运行时会立即刷新页面数据。`)
+            : `已模拟操作「${ctrl?.label ?? p.ref}」${p.text ? `（填入值为 ${String(p.text)}）` : ''}。离线演示不会向网站提交数据。`)
           state.revision++
           return
         }
         if (method === 'followup') {
-          const selected = Array.isArray(p.selected) ? p.selected.join('、') : ''
+          const selected = Array.isArray(p.recordIds)
+            ? p.recordIds.map(id => scenario.snapshot.records.find(row => row.id === id)?.name).join('、')
+            : Array.isArray(p.selected) ? p.selected.join('、') : ''
           const fields = p.fields && typeof p.fields === 'object'
             ? Object.entries(p.fields as Record<string, string>).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('，')
             : ''
@@ -478,67 +481,37 @@ function Preview() {
       live: unsupported,
       frame: unsupported,
     }
-    void obs
-    return { store: createWorkspaceStore(remote, state.sessionId) }
+    return remote
   }, [scenario])
-
-  useSyncExternalStore(store.subscribe, store.getSnapshot)
 
   return <main data-dark={dark}>
     <div className="shell">
       <header className="top">
         <div className="brand">
           <Icon name="globe" size={20} />
-          <strong>实时网页 · Live Web</strong>
-          <span>Session-Native GenUI</span>
+          <strong>Live Web</strong><span>离线体验</span>
         </div>
         <nav className="scenarios" aria-label="体验场景">
           {scenarios.map(item => <button
             key={item.id}
             type="button"
             aria-pressed={item.id === scenario.id}
-            onClick={() => { setActiveId(item.id); setCompareMode(false); setReply('') }}
+            onClick={() => { setActiveId(item.id); setReply('') }}
           >{item.tabLabel}</button>)}
         </nav>
-        <button type="button" className="theme-btn" onClick={() => setDark(!dark)}>{dark ? '浅色' : '深色'}</button>
+        <button type="button" className="theme-btn" onClick={() => setDark(!dark)}><Icon name={dark ? 'sun' : 'moon'} />{dark ? '浅色' : '深色'}</button>
       </header>
 
       <div className="stream">
         <div className="user-msg">{scenario.prompt}</div>
 
-        <section className="lw-agent lw-chat" data-snapshot="live">
-          <header className="lw-topbar">
-            <div className="lw-topbar-title">
-              <h2>{scenario.snapshot.title}</h2>
-              <div className="lw-meta">
-                <span className="lw-host-pill"><Icon name="globe" size={12} />{scenario.snapshot.siteName}</span>
-                <span className="lw-session-chip">Session 实时接入 · 无 MCP</span>
-              </div>
-            </div>
-            <div className="lw-chat-actions">
-              {scenario.compareObs && <div className="lw-view-switch" role="group">
-                <button type="button" aria-pressed={!compareMode} onClick={() => setCompareMode(false)}>{t('smartView')}</button>
-                <button type="button" aria-pressed={compareMode} onClick={() => setCompareMode(true)}>{t('cardCompareView')}</button>
-              </div>}
-              <button type="button" className="lw-ghost-btn" onClick={() => setReply('正式运行时，这里会展开 Chromium 原网页实时流（支持人工登录接管）。')}>
-                <Icon name="globe" size={14} />原网页
-              </button>
-            </div>
-          </header>
-
-          {compareMode && scenario.compareObs
-            ? <QueryResults store={store} observation={scenario.compareObs} t={t} compact />
-            : <GenuiPresentation
-                snapshot={scenario.snapshot}
-                store={store}
-                t={t}
-                live
-                openBrowser={() => setReply('正式运行时，这里会展开 Chromium 原网页实时流供你核对图形或复杂编辑器。')}
-              />}
-        </section>
+        <ToolCard key={scenario.id} result={JSON.stringify({ presentation: scenario.snapshot })}
+          remote={remote} sessionId="preview" t={t}
+          openBrowser={() => setReply('连接网站后可在这里查看原网页，或接管浏览器完成登录。')}
+          openPanel={() => setReply('连接网站后可在侧栏查看当前网页、对比记录和管理站点。')} />
 
         {reply && <div className="reply-bubble" role="status">{reply}</div>}
-        <p className="foot-note">实时网页（Live Web）离线体验：无需点名控制台或预配站点，对话中给出任意 HTTPS 网址即可自然渲染开放式数据绑定交互界面。</p>
+        <p className="foot-note">使用本地示例数据，操作不会提交到网站。</p>
       </div>
     </div>
   </main>
@@ -547,23 +520,38 @@ function Preview() {
 const style = document.createElement('style')
 style.textContent = [...importedStyles, agentStyles].join('\n') + `
 body{margin:0;font:14px/1.6 system-ui,-apple-system,sans-serif}
-main{--accent:#3964fb;--muted:#5a6982;--paper:#f6f8fc;--dsw-alias-bg-base:#f6f8fc;--dsw-alias-bg-layer-1:#ffffff;--dsw-alias-bg-layer-2:#f8fafd;--dsw-alias-bg-layer-3:#eef2f8;--dsw-alias-border-l1:#0f172a12;--dsw-alias-border-l2:#0f172a1c;--dsw-alias-label-primary:#141e33;--dsw-alias-label-secondary:#334155;--dsw-alias-label-tertiary:#64748b;--dsw-alias-label-caption:#64748b;--dsw-static-deepseek-400:#4d6bfe;--dsw-static-deepseek-450:#3b56e5;--dsw-static-deepseek-300:#7c93ff;--dsw-static-blue-450:#2563eb;--dsw-static-green-400:#10b981;--dsw-static-amber-400:#f59e0b;--dsw-static-red-400:#ef4444;--dsw-static-neutral-bluish-400:#64748b;min-height:100vh;color:#141e33;background:radial-gradient(ellipse at 50% -10%,#4d6bfe14,transparent 55%),var(--paper);padding:0 clamp(14px,4vw,40px) 56px;box-sizing:border-box}
-main[data-dark=true]{--background:#1c1f28;--foreground:#f3f6fd;--accent:#8daaff;--muted:#9fb0cc;--paper:#12151d;--dsw-alias-link:#88a6ff;--dsw-alias-bg-base:#161922;--dsw-alias-bg-layer-1:#1c1f28;--dsw-alias-bg-layer-2:#232734;--dsw-alias-bg-layer-3:#2c3140;--dsw-alias-border-l1:#ffffff16;--dsw-alias-border-l2:#ffffff24;--dsw-alias-label-primary:#f3f6fd;--dsw-alias-label-secondary:#cbd5e1;--dsw-alias-label-tertiary:#94a3b8;--dsw-alias-label-caption:#94a3b8;color:var(--foreground)}
-.shell{max-width:920px;margin:auto}
-.top{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 0;border-bottom:1px solid #8591a429}
-.brand{display:flex;align-items:center;gap:8px;color:var(--accent)}
-.brand strong{color:inherit;font-size:14.5px;color:var(--foreground,#141e33)}
-.brand span{font-size:12px;color:var(--muted);padding:2px 8px;border-radius:99px;background:#4d6bfe14;color:var(--accent);font-weight:550}
-.scenarios{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:3px;border-radius:11px;background:#8591a416}
-.scenarios button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;font-weight:540;padding:6px 12px;border-radius:8px;cursor:pointer;transition:all .15s}
-.scenarios button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-3,#fff);color:var(--dsw-alias-label-primary,#141e33);box-shadow:0 1px 3px #0f172a18}
-main:not([data-dark=true]) .scenarios button[aria-pressed=true]{background:#fff}
-.theme-btn{background:transparent;border:1px solid #8591a43f;color:inherit;border-radius:8px;padding:5px 12px;font-size:12.5px;cursor:pointer}
-.stream{max-width:820px;margin:28px auto 0;display:grid;gap:16px}
-.user-msg{margin-inline-start:auto;max-width:min(640px,92%);background:color-mix(in srgb,var(--accent) 13%,transparent);border-radius:18px 18px 4px 18px;padding:11px 16px;font-size:14px;line-height:1.6}
-.reply-bubble{background:color-mix(in srgb,#10b981 12%,transparent);border:1px solid color-mix(in srgb,#10b981 28%,transparent);border-radius:14px;padding:11px 15px;font-size:13px;line-height:1.6}
-.foot-note{text-align:center;font-size:12px;color:var(--muted);margin:8px 0 0}
-@media(max-width:640px){.top{padding:12px 0}.stream{margin-top:16px}.lw-chat{padding:14px}}
+main{
+  --accent:#4855d4;--muted:#626e84;--paper:#f5f7fb;--dsw-alias-bg-layer-1:#fff;
+  --dsw-alias-label-primary:#192338;--dsw-alias-label-secondary:#35435b;--dsw-alias-link:var(--accent);
+  min-height:100vh;background:var(--paper);color:var(--dsw-alias-label-primary);
+  padding:0 clamp(10px,3vw,36px) 48px;box-sizing:border-box
+}
+main[data-dark=true]{
+  color-scheme:dark;--accent:#97abff;--muted:#a6b6ce;--paper:#11141c;
+  --dsw-alias-bg-layer-1:#1d212e;--dsw-alias-label-primary:#f3f6fd;--dsw-alias-label-secondary:#d1d9ec
+}
+.shell{max-width:970px;margin:auto}
+.top,.brand,.scenarios,.theme-btn {display:flex;align-items:center;gap:8px}
+.top{justify-content:space-between;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #8591a429}
+.brand svg{color:var(--accent)}
+.brand strong{font-size:16px;letter-spacing:-.025em}
+.brand span{font-size:12px;color:var(--muted);padding-left:9px;border-left:1px solid #8591a44d}
+.scenarios{gap:3px;padding:3px;background:#8591a418;border-radius:11px}
+.scenarios button,.theme-btn{background:none;border:0;font:inherit;font-size:13px;font-weight:520;color:var(--muted);padding:6px 11px;border-radius:8px;cursor:pointer}
+.scenarios button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-1);color:var(--accent);box-shadow:0 1px 4px #0f172a1c}
+.theme-btn{border:1px solid #8591a43f;gap:6px}
+.top button:hover{color:var(--accent)}
+.stream{max-width:830px;margin:24px auto 0;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.user-msg{margin-inline-start:auto;max-width:90%;background:color-mix(in srgb,var(--accent) 9%,transparent);border-radius:16px 16px 4px 16px;padding:10px 16px}
+.reply-bubble{background:var(--dsw-alias-bg-layer-1);border-left:3px solid var(--accent);border-radius:4px 12px 12px 4px;padding:11px 15px;font-size:13px}
+.foot-note{text-align:center;font-size:12px;color:var(--muted);margin:0}
+@media(max-width:740px){
+  .top{padding:12px 0;gap:12px}
+  .scenarios{order:3;flex-basis:100%;display:grid;grid-template-columns:repeat(4,1fr)}
+  .scenarios button{font-size:12px;padding:6px 2px}
+  .stream{margin-top:16px;gap:13px}
+}
+@media(max-width:370px){.scenarios{grid-template-columns:repeat(2,1fr)}}
 `
 document.head.append(style)
 createRoot(document.getElementById('root')!).render(<Preview />)

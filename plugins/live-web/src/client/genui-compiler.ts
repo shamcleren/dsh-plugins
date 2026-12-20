@@ -1,6 +1,6 @@
 import type { GenuiSpec } from '@changfenhuang/dsh-genui/embed'
 import {
-  MetricBind,
+  MetricBind, RECORD_BATCH,
   type AgentRecord,
   type BlueprintLeafSection,
   type BlueprintSection,
@@ -24,6 +24,14 @@ export interface CompileGenuiOptions {
   includeRecords?: boolean
 }
 
+function metricValue(snapshot: PresentationSnapshot, bind: MetricBind, t: AgentTranslate): string {
+  const value = resolveMetric(snapshot, bind)
+  if (value !== '—' && bind.kind.startsWith('records_') && snapshot.coverage?.partial) {
+    return value + ' · ' + t('count') + ' ' + snapshot.records.length + '/' + (snapshot.coverage.unknownTotal ? '?' : snapshot.coverage.available)
+  }
+  return value
+}
+
 function formatFieldValue(field: PageField, t: AgentTranslate): string {
   if (field.state === 'redacted') return t('redacted')
   if (field.state === 'empty') return t('emptyValue')
@@ -33,11 +41,12 @@ function formatFieldValue(field: PageField, t: AgentTranslate): string {
 }
 
 function controlButtonNode(control: PresentationControl, t: AgentTranslate): GenuiNode {
-  const suffix = control.approval?.length && !control.canClick ? ` · ${t('approvalActionHint')}` : ''
+  const highRisk = !!control.highRisk
+  const suffix = highRisk ? ` · ${t('approvalActionHint')}` : ''
   return {
     type: 'button',
     label: plain(control.label.slice(0, 48)) + suffix,
-    tone: 'ghost',
+    tone: highRisk ? 'danger' : control.canClick ? 'ghost' : 'primary',
     small: true,
     action: `control:${control.ref}`,
   }
@@ -138,10 +147,17 @@ function buildRecordsCardsNode(
   }
   return {
     type: 'carousel',
+    title: t('queryResults'),
     itemWidth: opts.compact ? 250 : 280,
     gap: 3,
     items: cards,
   }
+}
+
+export function choiceLabel(snapshot: PresentationSnapshot, row: AgentRecord): string {
+  const name = plain(row.name).slice(0, 160)
+  return snapshot.records.some(other => other.id !== row.id && plain(other.name).slice(0, 160) === name)
+    ? name + ' · ' + row.id : name
 }
 
 function buildRecordsChoicesNode(
@@ -161,7 +177,7 @@ function buildRecordsChoicesNode(
     items: snapshot.records.slice(0, limit).map((row, idx) => {
       const meta = [...new Set([row.type, row.version, ...row.tags].filter(Boolean))].slice(0, 3).join(' · ')
       return {
-        label: plain(row.name),
+        label: choiceLabel(snapshot, row),
         ...(row.description.trim() ? { hint: plain(row.description.slice(0, 120)) } : {}),
         ...(meta ? { meta: plain(meta) } : {}),
         ...(opts.recommendedIndex === idx ? { recommended: true } : {}),
@@ -184,7 +200,7 @@ function buildRecordsTableSection(
     selectedId?: string | undefined
   },
 ): GenuiNode[] {
-  if (!snapshot.records.length) return []
+  if (!snapshot.records.length) return [{ type: 'text', size: 'muted', content: t(snapshot.recordsState === 'loading' ? 'loading' : snapshot.recordsState === 'empty' ? 'noRows' : 'partialPage') }]
   const model = buildRecordTableModel(
     snapshot.records,
     { name: t('name'), type: t('type'), version: t('version'), tags: t('tags'), description: t('descriptionSelector') },
@@ -192,7 +208,7 @@ function buildRecordsTableSection(
     snapshot.columns,
   )
   const shownKeys = new Set([...model.keys, ...model.columns])
-  const ownFilterId = !opts.filterId && opts.filterable !== false && snapshot.records.length >= 3 ? `${opts.idPrefix}-filter` : undefined
+  const ownFilterId = !opts.filterId && opts.filterable !== false ? `${opts.idPrefix}-filter` : undefined
   const filterId = opts.filterId ?? ownFilterId
   const items: GenuiNode[] = []
   if (ownFilterId) {
@@ -201,15 +217,23 @@ function buildRecordsTableSection(
   const details = opts.expandable !== false
     ? snapshot.records.map(row => buildRecordDetailNodes(row, t, opts.selectedId, shownKeys))
     : undefined
-  items.push({
-    type: 'table',
-    columns: model.columns.map(plain),
-    rows: model.rows.map(row => row.map(plain)),
-    types: model.types,
-    wrap: opts.wrap ?? true,
-    ...(filterId ? { filter: filterId } : {}),
-    ...(details ? { details } : {}),
-  })
+  // GenUI caps each table at 50 rows. All batches share a single local filter.
+  for (let i = 0; i < model.rows.length; i += RECORD_BATCH) {
+    if (i > 0) {
+      const end = Math.min(i + RECORD_BATCH, model.rows.length)
+      const range = end === i + 1 ? String(end) : `${i + 1}–${end}`
+      items.push({ type: 'text', size: 'muted', content: `${t('batchRows')} ${range} / ${model.rows.length} · ${t('batchSort')}` })
+    }
+    items.push({
+      type: 'table',
+      columns: model.columns.map(plain),
+      rows: model.rows.slice(i, i + RECORD_BATCH).map(row => row.map(plain)),
+      types: model.types,
+      wrap: opts.wrap ?? true,
+      ...(filterId ? { filter: filterId } : {}),
+      ...(details ? { details: details.slice(i, i + RECORD_BATCH) } : {}),
+    })
+  }
   if (opts.title) {
     return [{ type: 'card', title: plain(opts.title), flat: true, items }]
   }
@@ -371,7 +395,7 @@ function buildPageSearchNode(
     wrap: true,
     items: [
       { type: 'input', id: fieldId, placeholder: opts.placeholder ? plain(opts.placeholder) : t('siteSearchPlaceholder') },
-      { type: 'submit', label: opts.submitLabel ? plain(opts.submitLabel) : t('siteSearchAction'), action: `search:${target.ref}`, groups: [fieldId] },
+      { type: 'submit', label: opts.submitLabel ? plain(opts.submitLabel) : t('siteSearchAction'), action: `search:${target.ref}:${fieldId}`, groups: [fieldId] },
     ],
   }
 }
@@ -495,7 +519,7 @@ function hydrateBindDirective(
   if (kind === 'page_actions') {
     const refs = Array.isArray(node.refs) ? node.refs.filter((r): r is string => typeof r === 'string') : undefined
     const includeApproval = node.includeApproval !== false
-    const list = refs?.length
+    const list = refs
       ? refs.map(ref => snapshot.controls.find(c => c.ref === ref)).filter((c): c is PresentationControl => !!c)
       : snapshot.controls.filter(c => c.canClick || (includeApproval && !!c.approval?.includes('click')))
     const limit = typeof node.limit === 'number' ? Math.max(1, Math.min(node.limit, 12)) : 8
@@ -523,9 +547,37 @@ function hydrateOpenNode(
   if (typeof node.$bind === 'string') return hydrateBindDirective(node, snapshot, opts, pathKey)
 
   const out: Record<string, unknown> = { ...node }
+  if ((out.type === 'button' || out.type === 'submit') && typeof out.action === 'string' && out.action.startsWith('control:')) {
+    const domControl = snapshot.controls.find(c => c.ref === (out.action as string).slice('control:'.length))
+    if (domControl) {
+      out.label = plain(domControl.label.slice(0, 48)) + (domControl.highRisk ? ` · ${opts.t('approvalActionHint')}` : '')
+      if (domControl.highRisk) out.tone = 'danger'
+    }
+  }
+  if (out.type === 'entity-card' && Array.isArray(out.actions)) {
+    out.actions = out.actions.map(entry => {
+      if (!entry || typeof entry !== 'object') return entry
+      const rec = entry as Record<string, unknown>
+      if (typeof rec.action === 'string' && rec.action.startsWith('control:')) {
+        const domControl = snapshot.controls.find(c => c.ref === (rec.action as string).slice('control:'.length))
+        if (domControl) {
+          return {
+            ...rec,
+            label: plain(domControl.label.slice(0, 48)) + (domControl.highRisk ? ` · ${opts.t('approvalActionHint')}` : ''),
+            ...(domControl.highRisk ? { tone: 'danger' } : {}),
+          }
+        }
+      }
+      return entry
+    })
+  }
+  if (out.type === 'submit' && typeof out.action === 'string' && /^(search|fill|select-option):/.test(out.action)
+      && Array.isArray(out.groups) && out.groups.length === 1 && typeof out.groups[0] === 'string') {
+    out.action += ':' + out.groups[0]
+  }
   if (out.value && typeof out.value === 'object' && !Array.isArray(out.value) && (out.value as Record<string, unknown>).$bind === 'metric') {
     const parsed = MetricBind.safeParse((out.value as Record<string, unknown>).bind)
-    out.value = parsed.success ? plain(resolveMetric(snapshot, parsed.data)) : '—'
+    out.value = parsed.success ? plain(metricValue(snapshot, parsed.data, opts.t)) : '—'
   }
   if (out.type === 'chart' && !Array.isArray(out.palette)) {
     out.palette = CHART_PALETTE
@@ -569,10 +621,34 @@ function hydrateOpenNode(
       return children.length ? children : null
     })
   }
+  // Defensive runtime guards so neither empty $bind expansions nor historical pre-fix snapshots can trip ErrorBoundary.
+  if (out.type === 'keyvalue' && !Array.isArray(out.pairs)) {
+    const fallback = Array.isArray(out.items) ? out.items : Array.isArray(out.fields) ? out.fields : []
+    const pairs = fallback.flatMap(entry => {
+      if (!entry || typeof entry !== 'object') return []
+      const rec = entry as Record<string, unknown>
+      const k = typeof rec.key === 'string' ? rec.key : typeof rec.label === 'string' ? rec.label : typeof rec.name === 'string' ? rec.name : ''
+      const v = rec.value !== undefined && rec.value !== null ? String(rec.value) : '—'
+      return k ? [{ key: plain(k), value: plain(v) }] : []
+    })
+    if (!pairs.length) return []
+    out.pairs = pairs; delete out.items; delete out.fields
+  }
+  if (out.type === 'keyvalue' && (!Array.isArray(out.pairs) || !out.pairs.length)) return []
+  if (out.type === 'steps' && (!Array.isArray(out.steps) || !out.steps.length)) return []
+  if (out.type === 'tabs' && (!Array.isArray(out.tabs) || !out.tabs.length)) return []
+  if (out.type === 'table' && (!Array.isArray(out.columns) || !out.columns.length || !Array.isArray(out.rows))) return []
+  if (out.type === 'chart' && (!Array.isArray(out.data) || !out.data.length)) return []
+  if (out.type === 'blocks' && (!Array.isArray(out.rows) || !out.rows.length)) return []
+  if (['row', 'col', 'grid', 'card', 'carousel', 'accordion', 'list', 'timeline', 'choices', 'breadcrumb'].includes(String(out.type))
+    && (!Array.isArray(out.items) || !out.items.length)) return []
+  if (['segmented-control', 'select', 'radio'].includes(String(out.type))
+    && (!Array.isArray(out.options) || !out.options.length)) return []
+  if ((out.type === 'text' || out.type === 'callout') && (typeof out.content !== 'string' || !out.content.trim())) return []
   return [out as unknown as GenuiNode]
 }
 
-function compileOpenSpec(snapshot: PresentationSnapshot, opts: CompileGenuiOptions): GenuiSpec {
+function compileOpenSpec(snapshot: PresentationSnapshot, opts: CompileGenuiOptions): GenuiSpec | undefined {
   const open = snapshot.spec!
   const items: GenuiNode[] = []
   if (snapshot.summary) {
@@ -581,6 +657,7 @@ function compileOpenSpec(snapshot: PresentationSnapshot, opts: CompileGenuiOptio
   open.items.forEach((raw, idx) => {
     items.push(...hydrateOpenNode(raw, snapshot, opts, `o${idx}`))
   })
+  if (!items.length) return undefined
   const computed = open.computed?.map(entry => ({
     id: entry.id,
     expr: entry.expr,
@@ -610,7 +687,7 @@ function compileLeafSection(
   const { t, compact = false } = opts
   switch (section.kind) {
     case 'hero': {
-      const value = section.bind ? resolveMetric(snapshot, section.bind) : undefined
+      const value = section.bind ? metricValue(snapshot, section.bind, t) : undefined
       return [{
         type: 'hero',
         title: plain(section.title || snapshot.title),
@@ -628,7 +705,7 @@ function compileLeafSection(
         items: section.items.map(item => ({
           type: 'stat',
           label: plain(item.label),
-          value: plain(resolveMetric(snapshot, item.bind)),
+          value: plain(metricValue(snapshot, item.bind, t)),
         })),
       }]
     }
@@ -725,7 +802,8 @@ function compileBlueprint(snapshot: PresentationSnapshot, opts: CompileGenuiOpti
 /** Compiles open GenUI spec, declarative blueprint, or adaptive auto-layout from real DOM observations. */
 export function compilePresentationToGenui(snapshot: PresentationSnapshot, opts: CompileGenuiOptions): GenuiSpec {
   if (snapshot.spec?.items.length) {
-    return compileOpenSpec(snapshot, opts)
+    const compiled = compileOpenSpec(snapshot, opts)
+    if (compiled) return compiled
   }
   if (snapshot.blueprint?.sections.length) {
     return compileBlueprint(snapshot, opts)
@@ -753,6 +831,14 @@ export function compilePresentationToGenui(snapshot: PresentationSnapshot, opts:
     return { gap: 14, items }
   }
 
+  if (!snapshot.records.length && snapshot.view !== 'details' && ['loading', 'empty'].includes(snapshot.recordsState ?? '')) {
+    const search = buildPageSearchNode(snapshot, t, { idPrefix: 'auto' })
+    if (search) items.push(search)
+    items.push({ type: 'text', content: t(snapshot.recordsState === 'loading' ? 'loading' : 'noRows') })
+    const actions = buildControlsBar(snapshot.controls, t)
+    if (actions) items.push(actions)
+    return { items }
+  }
   if (snapshot.view === 'details' || (!snapshot.records.length && snapshot.document)) {
     const fieldBlocks = documentBlocksOf(snapshot, 'fields')
     const tableBlocks = documentBlocksOf(snapshot, 'table')
@@ -803,16 +889,21 @@ export function compilePresentationToGenui(snapshot: PresentationSnapshot, opts:
     const tagCounts = typeCounts.length >= 2 ? [] : aggregateChartData(snapshot, { source: 'records', groupBy: 'tag', limit: 8 })
     const breakdown = typeCounts.length >= 2 ? typeCounts : tagCounts
 
-    const stats: GenuiNode[] = [
-      { type: 'stat', label: t('totalRecords'), value: String(snapshot.records.length) },
-    ]
-    if (breakdown.length >= 2) {
-      stats.push({ type: 'stat', label: t('categories'), value: String(breakdown.length) })
-      stats.push({ type: 'stat', label: plain(breakdown[0]!.label), value: String(breakdown[0]!.value) })
+    const total = resolveMetric(snapshot, { kind: 'records_count' })
+    // Without a breakdown the count can sit alongside the table controls.
+    const count: GenuiNode = { type: 'badge', label: t('totalRecords') + ' ' + total }
+    const hasBreakdown = breakdown.length >= 2
+    if (hasBreakdown) {
+      items.push({
+        type: 'grid', cols: compact ? 2 : 3, items: [
+          { type: 'stat', label: t('totalRecords'), value: total },
+          { type: 'stat', label: t('categories'), value: String(breakdown.length) },
+          { type: 'stat', label: plain(breakdown[0]!.label), value: String(breakdown[0]!.value) },
+        ],
+      })
     }
-    items.push({ type: 'grid', cols: Math.min(stats.length, compact ? 2 : 3), items: stats })
 
-    if (breakdown.length >= 2 && ['summary', 'dashboard', 'genui'].includes(snapshot.view)) {
+    if (hasBreakdown && ['summary', 'dashboard', 'genui'].includes(snapshot.view)) {
       items.push({
         type: 'card',
         title: t('distribution'),
@@ -837,27 +928,27 @@ export function compilePresentationToGenui(snapshot: PresentationSnapshot, opts:
     const cardsNode = buildRecordsCardsNode(snapshot, t, { layout: 'carousel', compact, selectedId })
     const tableNodes = buildRecordsTableSection(snapshot, t, { idPrefix: 'auto-rec', selectedId })
 
-    if (cardsNode && tableNodes.length && snapshot.records.length >= 2) {
+    if (cardsNode && tableNodes.length) {
+      const tableActive = { field: modeId, op: 'eq', value: tableLabel } as const
+      const filter = tableNodes[0]?.type === 'input' ? tableNodes.shift() : undefined
       items.push({
-        type: 'segmented-control',
-        id: modeId,
-        options: isCollection ? [cardsLabel, tableLabel] : [tableLabel, cardsLabel],
-        value: isCollection ? cardsLabel : tableLabel,
+        type: 'row', wrap: true,
+        items: [
+          { type: 'segmented-control', id: modeId,
+            options: isCollection ? [cardsLabel, tableLabel] : [tableLabel, cardsLabel],
+            value: isCollection ? cardsLabel : tableLabel },
+          ...(!hasBreakdown ? [count] : []),
+          ...(filter ? [{ ...filter, when: tableActive }] : []),
+        ],
       })
-      items.push({
-        type: 'col',
-        gap: 10,
-        when: { field: modeId, op: 'eq', value: tableLabel },
-        items: tableNodes,
-      })
+      items.push({ type: 'col', gap: 10, when: tableActive, items: tableNodes })
       items.push({
         ...cardsNode,
         when: { field: modeId, op: 'eq', value: cardsLabel },
       } as GenuiNode)
-    } else if (isCollection && cardsNode) {
-      items.push(cardsNode)
     } else {
-      items.push(...tableNodes)
+      if (!hasBreakdown) items.push(count)
+      items.push(...(isCollection && cardsNode ? [cardsNode] : tableNodes))
     }
   }
 

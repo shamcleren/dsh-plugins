@@ -7,6 +7,10 @@ export const VIEW_TOOL = 'web_present'
 export const ASK_TOOL = 'web_ask'
 export const LEGACY_VIEW_TOOLS = ['saas_present'] as const
 export const LEGACY_TOOL_NAMES = ['saas_browser', 'saas_present', 'saas_ask'] as const
+export const HIGH_RISK_CONTROL_LABEL = /删除|移除|销毁|注销|退出登录|支付|付款|购买|下单|转账|发布|上线|审批|批准|拒绝|重置|清空|授权|解绑|\b(?:delete|remove|destroy|sign\s*out|logout|pay\s*now|checkout|purchase|buy\s*now|place\s*order|transfer|publish|deploy|approve|reject|reset|clear|revoke|authorize)\b/i
+export function isHighRiskControlLabel(text: string): boolean {
+  return HIGH_RISK_CONTROL_LABEL.test(text)
+}
 export const AgentSession = z.string().min(1).max(200)
 export const Control = z.object({ ref: z.string(), label: z.string(), role: z.string(), value: z.string(), canFill: z.boolean(), canClick: z.boolean(), sensitive: z.boolean(), purpose: z.enum(['search', 'message', 'submit', 'navigation', 'disclosure', 'readonly']).default('readonly'), approval: z.array(z.enum(['click', 'fill', 'select'])).optional(), options: z.array(z.object({ label: z.string(), value: z.string() })).optional() })
 export type Control = z.infer<typeof Control>
@@ -38,9 +42,19 @@ export const PageDocument = z.object({
   truncated: z.boolean(),
 })
 export type PageDocument = z.infer<typeof PageDocument>
+export const RECORD_BATCH = 50
+export const MAX_RECORDS = 200
+export const RecordCoverage = z.object({
+  more: z.boolean().default(false),
+  available: z.number().int().nonnegative(),
+  unknownTotal: z.boolean().optional(),
+  partial: z.boolean(),
+})
+export type RecordCoverage = z.infer<typeof RecordCoverage>
 export const PageObservation = z.object({
   id: z.string().uuid(), url: z.string(), title: z.string(), text: z.string(), controls: z.array(Control),
   records: z.array(AgentRecord), columns: z.array(z.string()).optional(),
+  coverage: RecordCoverage.optional(),
   recordSource: z.enum(['selector', 'table', 'collection']).optional(),
   document: PageDocument.optional(), capturedAt: z.string(), truncated: z.boolean(),
   recordsState: z.enum(['unavailable', 'loading', 'ready', 'empty']).default('unavailable'),
@@ -121,8 +135,23 @@ export type PresentationBlueprint = z.infer<typeof PresentationBlueprint>
 export const PresentationControl = z.object({
   ref: z.string(), label: z.string(), role: z.string(), purpose: Control.shape.purpose,
   canClick: z.boolean(), canFill: z.boolean(), approval: Control.shape.approval,
+  highRisk: z.boolean().optional(),
+  options: Control.shape.options,
 })
 export type PresentationControl = z.infer<typeof PresentationControl>
+export const LoginAction = z.object({
+  ref: z.string().min(1).max(30),
+  label: z.string().min(1).max(120),
+  primary: z.boolean().optional(),
+})
+export type LoginAction = z.infer<typeof LoginAction>
+export const LoginHandoff = z.object({
+  url: z.string().max(2000),
+  title: z.string().max(200),
+  hasPassword: z.boolean(),
+  actions: z.array(LoginAction).max(8).default([]),
+})
+export type LoginHandoff = z.infer<typeof LoginHandoff>
 export const OpenGenuiComputed = z.object({
   id: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/),
   expr: z.string().min(1).max(240),
@@ -159,10 +188,12 @@ export const PresentationSnapshot = z.object({
   subtitle: z.string().max(240).optional(),
   summary: z.string().max(400).optional(),
   truncated: z.boolean().default(false),
+  recordsState: PageObservation.shape.recordsState.optional(),
   blueprint: PresentationBlueprint.optional(),
   spec: OpenGenuiSpec.optional(),
-  records: z.array(AgentRecord).max(50).default([]),
+  records: z.array(AgentRecord).max(MAX_RECORDS).default([]),
   columns: z.array(z.string().max(120)).max(12).optional(),
+  coverage: RecordCoverage.optional(),
   recordSource: z.enum(['selector', 'table', 'collection']).optional(),
   document: PageDocument.optional(),
   controls: z.array(PresentationControl).max(32).default([]),
@@ -216,7 +247,7 @@ export const AgentState = z.object({
   observation: PageObservation.optional(), listing: PageObservation.optional(), details: PageObservation.optional(), selected: AgentRecord.optional(), executionModes: z.array(z.enum(['debug', 'use'])).default([]), question: Question.optional(), selectedId: z.string().optional(),
   presentation: PresentationSnapshot.optional(),
   review: ActionReview.optional(), approvalEnabled: z.boolean().optional(),
-  humanReason: z.enum(['login', 'requested']).optional(), blockedOrigin: z.string().optional(), error: z.string().optional(),
+  humanReason: z.enum(['login', 'requested']).optional(), loginHandoff: LoginHandoff.optional(), blockedOrigin: z.string().optional(), error: z.string().optional(),
   agentRunning: z.boolean().default(false), browserReady: z.boolean(), revision: z.number().int(),
   generation: z.string().uuid().optional(),
 })
@@ -235,7 +266,7 @@ export const HumanInput = z.discriminatedUnion('kind', [
 ])
 export type HumanInput = z.infer<typeof HumanInput>
 export interface AgentRemote {
-  state(sessionId: string, signal?: AbortSignal): Promise<AgentState>
+  state(sessionId: string, signal?: AbortSignal, previous?: AgentState): Promise<AgentState>
   call(method: string, payload: unknown, signal?: AbortSignal): Promise<unknown>
   frame(sessionId: string, signal: AbortSignal, approvalId?: string): Promise<Blob>
   live(sessionId: string, signal: AbortSignal, receive: (packet: LiveSurface | LiveFrame) => void): Promise<void>

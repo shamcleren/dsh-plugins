@@ -136,13 +136,13 @@
       "description": "在对话里直接打开任意实时 HTTPS 网页并渲染开放式数据绑定交互界面，无需 MCP 或预配站点；登录接管与写操作审批自然融入当前会话。",
       "dshVersion": "0.2.1-rc.5",
       "placement": "after-web-app",
-      "version": "0.1.0",
-      "sourceDigest": "783d4ad064e5406373ad8c6398f09e6d80cdfccaa52ca6e0b15a5dc39d314b8b",
+      "version": "0.1.5",
+      "sourceDigest": "6b56432d6c57f939461bd99c7ee7f274f077e1190ebf1ceb611f16d46387b3fe",
       "sourceLock": "artifacts/locks/605fd8c5c3d17ecd5115a611648a8aa3b74f93d1ac59d6cfa9025e5706650dc9.yaml",
       "artifact": {
-        "path": "artifacts/shamcleren-dsh-live-web-0.1.0.tgz",
-        "size": 466703,
-        "sha256": "286d9a63e066bb24cfc5e508f0fe18005c0c64e436ebabe8aea406b80c5b986b"
+        "path": "artifacts/shamcleren-dsh-live-web-0.1.5.tgz",
+        "size": 495300,
+        "sha256": "9b85bbe0dc483cdbb6d61889a9a45c47dad9a0c92679920396b22fac5a57447d"
       }
     }
   ]

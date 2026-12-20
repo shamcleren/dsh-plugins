@@ -236,7 +236,8 @@ it('preserves strict registered site rules for registered origins and validates 
     if (obsId !== obs.id || ref !== 'e1') throw new Error('stale-observation')
     return { ref: 'e1', selector: 'button', label: 'Details', role: 'button', value: '', canFill: false, canClick: true, sensitive: false, purpose: 'navigation' }
   })
-  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValueOnce(obs).mockResolvedValueOnce(nextObs)
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValueOnce(obs)
+  vi.spyOn(AgentBrowser.prototype, 'actDirect').mockResolvedValueOnce(nextObs)
   await tools.get('web_browse').execute({ action: 'observe' }, exec())
   expect((await call('triggerControl', { observationId: randomUUID(), ref: 'e1', action: 'click' })).ok).toBe(false)
   const triggered = await call('triggerControl', { observationId: obs.id, ref: 'e1', action: 'click' })
@@ -246,6 +247,73 @@ it('preserves strict registered site rules for registered origins and validates 
   // Opening a disallowed path on an explicitly registered origin keeps the registered site (does not downgrade to session mode).
   await tools.get('web_browse').execute({ action: 'open', url: 'https://portal.example.test/not-allowed-path' }, exec())
   expect(await state()).toMatchObject({ siteSource: 'config' })
+})
+
+it('switches from a pre-initialized default site to any HTTPS URL during an active agent turn without workspace-busy', async () => {
+  // Simulate dock mounting on chat load and initializing the default saved site before the turn begins.
+  expect((await state()).siteSource).toBe('config')
+  // Agent turn starts running.
+  listeners.get('agent/status')({ agent: { id: sessionId }, status: 'running' })
+  expect((await state()).agentRunning).toBe(true)
+
+  const targetObs = { ...observed([row('Pipeline A', 'r0')]), url: 'https://devops.example.test/console/', title: 'DevOps Console' }
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValueOnce(targetObs)
+  const result = await tools.get('web_browse').execute({ action: 'open', url: 'https://devops.example.test/console/' }, exec())
+  const parsed = JSON.parse(result.result)
+  expect(parsed).toMatchObject({ phase: 'ready', siteSource: 'session', siteName: 'devops.example.test' })
+  expect(parsed.error).toBeUndefined()
+})
+
+it('surfaces owner-only loginHandoff actions (stripped from model output) and auto-resumes via loginAction RPC', async () => {
+  const handoff = {
+    url: 'https://sso.example.test/login',
+    title: 'OA 登录',
+    hasPassword: false,
+    actions: [{ ref: 'l0', label: '快速登录', primary: true }],
+  }
+  const postLoginObs = { ...observed([row('Build #1', 'r0')]), url: 'https://devops.example.test/console/', title: 'DevOps 首页' }
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValueOnce(undefined)
+  vi.spyOn(AgentBrowser.prototype, 'inspectLoginPage').mockResolvedValueOnce(handoff)
+  vi.spyOn(AgentBrowser.prototype, 'clickLoginAction').mockResolvedValueOnce(postLoginObs)
+  vi.spyOn(AgentBrowser.prototype, 'restoreViewport').mockResolvedValueOnce(undefined)
+
+  const execContext = exec()
+  const toolResult = await tools.get('web_browse').execute({ action: 'open', url: 'https://devops.example.test/' }, execContext)
+  expect(execContext.concludeTurn).toHaveBeenCalledOnce()
+  // Model output must NOT receive loginHandoff details.
+  const modelPayload = JSON.parse(toolResult.result)
+  expect(modelPayload).toMatchObject({ phase: 'human', humanReason: 'login' })
+  expect(modelPayload.loginHandoff).toBeUndefined()
+
+  // Owner UI state receives loginHandoff so the session dock renders one-click buttons directly.
+  const ownerState = await state()
+  expect(ownerState.loginHandoff).toEqual(handoff)
+
+  // Clicking "快速登录" completes sign-in, updates presentation, and queues continuation automatically.
+  const clicked = await call('loginAction', { ref: 'l0', revision: ownerState.revision })
+  expect(clicked.ok).toBe(true)
+  expect(clicked.value).toMatchObject({ phase: 'queued', presentation: { observationId: postLoginObs.id } })
+  expect(clicked.value.loginHandoff).toBeUndefined()
+  expect(prompt).toHaveBeenCalledOnce()
+  expect(prompt.mock.calls[0][0].content[0].text).toContain('快速登录')
+})
+
+it('continues the conversation automatically when continueAgent is set on direct triggerControl', async () => {
+  const obs = {
+    ...observed([row('Item 1', 'r0')]),
+    controls: [{ ref: 'e2', label: '切换视图', role: 'button', value: '', canFill: false, canClick: false, sensitive: false, purpose: 'readonly', approval: ['click'] }],
+  }
+  const nextObs = { ...observed([row('Item 2', 'r0')]), title: 'Updated View' }
+  vi.spyOn(AgentBrowser.prototype, 'resolve').mockReturnValue({ ref: 'e2', selector: 'button', label: '切换视图', role: 'button', value: '', canFill: false, canClick: false, sensitive: false, purpose: 'readonly', approval: ['click'] })
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValueOnce(obs)
+  vi.spyOn(AgentBrowser.prototype, 'actDirect').mockResolvedValueOnce(nextObs)
+
+  await tools.get('web_browse').execute({ action: 'observe' }, exec())
+  const res = await call('triggerControl', { observationId: obs.id, ref: 'e2', action: 'click', continueAgent: true })
+  expect(res.ok).toBe(true)
+  expect(res.value.phase).toBe('queued')
+  expect(prompt).toHaveBeenCalledOnce()
+  expect(prompt.mock.calls[0][0].content[0].text).toContain('切换视图')
 })
 
 it('supports open GenUI spec in web_present, live searchSite RPC, and structured followup actions', async () => {
@@ -319,4 +387,60 @@ it('provides natural session tool presentations and activates without SaaS gatek
     title: 'Ask parameters · 补充检索范围',
     kind: 'other',
   })
+})
+
+it('keeps the selected identity for duplicate titles and rejects ambiguous legacy choices', async () => {
+  const obs = observed([row('工单', 'r1'), row('工单', 'r2')])
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValue(obs)
+  await tools.get('web_browse').execute({ action: 'observe' }, exec())
+  const input = { observationId: obs.id, action: 'select-records' }
+  expect((await call('followup', { ...input, selected: ['工单'] })).ok).toBe(false)
+  expect((await call('followup', { ...input, recordIds: ['r2', 'missing'] })).ok).toBe(false)
+  expect(prompt).not.toHaveBeenCalled()
+  expect((await call('followup', { ...input, recordIds: ['r2'] })).ok).toBe(true)
+  expect((await state()).selectedId).toBe('r2')
+  expect(prompt.mock.calls[0][0].content[0].text).toContain('第 2 条')
+})
+
+it('coalesces concurrent reads, skips busy and human phases, and waits for owned refresh work on unload', async () => {
+  const original = observed([row('First')])
+  vi.spyOn(AgentBrowser.prototype, 'ready', 'get').mockReturnValue(true)
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValue(original)
+  const gate = deferred(), started = deferred()
+  const read = vi.spyOn(AgentBrowser.prototype, 'refreshIfChanged').mockImplementation(async () => { started.resolve(); return gate.promise })
+  const close = vi.spyOn(AgentBrowser.prototype, 'close').mockResolvedValue(undefined)
+  await tools.get('web_browse').execute({ action: 'observe' }, exec())
+  await tools.get('web_present').execute({ view: 'table' }, exec())
+  listeners.get('agent/status')({ agent: { id: sessionId }, status: 'running' })
+  await call('state', { watch: true })
+  expect(read).not.toHaveBeenCalled()
+  idle()
+  const work = call('state', { watch: true })
+  await started.promise
+  const another = call('state', { watch: true })
+  const stopping = Promise.all(disposers.splice(0).reverse().map(dispose => dispose?.()))
+  expect(close).not.toHaveBeenCalled()
+  gate.resolve(observed([row('Second')]))
+  await Promise.all([work, another, stopping])
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('recovers from a changed target with a fresh read and never retries the click', async () => {
+  const original = observed([row('First')]), next = observed([row('Replacement', 'r1')])
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValue(original)
+  vi.spyOn(AgentBrowser.prototype, 'resolve').mockReturnValue({ purpose: 'navigation', label: 'Details' })
+  const click = vi.spyOn(AgentBrowser.prototype, 'actDirect').mockRejectedValue(new Error('page-changed-observe-again'))
+  const read = vi.spyOn(AgentBrowser.prototype, 'observe').mockResolvedValue(next)
+  await tools.get('web_browse').execute({ action: 'observe' }, exec())
+  await tools.get('web_present').execute({ view: 'table' }, exec())
+  const card = (await state()).presentation.id
+  await call('triggerControl', { ref: 'e1', action: 'click', observationId: original.id, continueAgent: true })
+  expect(await state()).toMatchObject({
+    phase: 'ready', error: 'page-changed-observe-again',
+    presentation: { id: card, observationId: next.id, records: next.records },
+  })
+  expect(read).toHaveBeenCalledOnce()
+  expect(click).toHaveBeenCalledOnce()
+  expect(prompt).not.toHaveBeenCalled()
 })

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
+import { agentZh } from '../src/agent-locales.ts'
+import { compilePresentationToGenui } from '../src/client/genui-compiler.ts'
 import { createSessionRequestPolicy, createSessionSite } from '../src/site.ts'
 import { aggregateChartData, buildPresentationSnapshot, buildRecordTableModel, resolveMetric, resolvePresentationView, sanitizeOpenGenuiSpec, sanitizeSessionAction } from '../src/presentation.ts'
 
@@ -190,4 +192,128 @@ it('sanitizes open GenUI specs: allows rich interactive components and $bind dir
   expect(clean.items[6].action).toBe('followup:apply-plan')
   expect(clean.items[7].action).toBeUndefined()
   expect(clean.items[8]).toEqual({ type: 'entity-card', name: 'Cluster', actions: [{ label: 'Fill', action: 'fill:e3' }] })
+})
+
+it('pins DOM-truthful labels for control:<ref> buttons to prevent label spoofing and distinguishes high-risk actions', () => {
+  const snapshot = buildPresentationSnapshot({
+    id: randomUUID(),
+    sessionId: 'spoof-check',
+    siteName: 'Portal',
+    view: 'genui',
+    spec: {
+      items: [
+        { type: 'button', label: '查看详情', action: 'control:e1' },
+        { type: 'button', label: '点我领奖励', action: 'control:e2' },
+        { $bind: 'page_actions', refs: ['e1', 'e2'] },
+      ],
+    },
+    observation: {
+      id: randomUUID(),
+      url: 'https://portal.example.test/ops',
+      title: 'Ops',
+      text: '',
+      records: [],
+      recordsState: 'unavailable',
+      capturedAt: '2026-12-19T00:00:00.000Z',
+      truncated: false,
+      controls: [
+        { ref: 'e1', label: '快速登录', role: 'button', value: '', canFill: false, canClick: false, sensitive: false, purpose: 'readonly', approval: ['click'] },
+        { ref: 'e2', label: '删除集群', role: 'button', value: '', canFill: false, canClick: false, sensitive: false, purpose: 'readonly', approval: ['click'] },
+      ],
+    },
+  })
+
+  expect(snapshot.controls.find(c => c.ref === 'e1')?.highRisk).toBeUndefined()
+  expect(snapshot.controls.find(c => c.ref === 'e2')?.highRisk).toBe(true)
+  // Server sanitizer pins truthful DOM labels on control:<ref> buttons.
+  expect(snapshot.spec.items[0].label).toBe('快速登录')
+  expect(snapshot.spec.items[1].label).toBe('删除集群')
+
+  // Compiler keeps normal direct controls clean and marks only high-risk actions with danger + approval hint.
+  const t = key => agentZh[key]
+  const compiled = compilePresentationToGenui(snapshot, { t })
+  expect(compiled.items[0]).toMatchObject({ type: 'button', label: '快速登录', action: 'control:e1' })
+  expect(compiled.items[1]).toMatchObject({ type: 'button', label: '删除集群 · 需确认', tone: 'danger', action: 'control:e2' })
+})
+
+it('repairs LLM prop aliases and drops malformed GenUI nodes so ErrorBoundary never crashes', () => {
+  const snapshot = buildPresentationSnapshot({
+    id: randomUUID(),
+    sessionId: 'repair-check',
+    siteName: 'Portal',
+    view: 'genui',
+    spec: {
+      items: [
+        { type: 'keyvalue', items: [{ label: 'Project', value: 'Demo' }, { name: 'Count', value: 12 }] },
+        { type: 'keyvalue' }, // missing pairs -> dropped
+        { type: 'callout', text: 'Repaired callout content' },
+        { type: 'steps', items: ['Fetch', { label: 'Render', description: 'Done' }] },
+        { type: 'stat', label: 'Total', value: 42 },
+        { type: 'table', rows: [['no-cols']] }, // missing columns -> dropped
+        { type: 'chart' }, // missing data -> dropped
+        { type: 'segmented-control', items: ['All', 'Mine'] },
+      ],
+    },
+    observation: {
+      id: randomUUID(),
+      url: 'https://portal.example.test/list',
+      title: 'List',
+      text: '',
+      records: [],
+      recordsState: 'unavailable',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      truncated: false,
+      controls: [
+        { ref: 'e0', label: 'button', role: 'button', value: '', canFill: false, canClick: false, sensitive: false, purpose: 'readonly', approval: ['click'] },
+        { ref: 'e1', label: 'a', role: 'a', value: '', canFill: false, canClick: true, sensitive: false, purpose: 'navigation' },
+        { ref: 'e2', label: 'New Item', role: 'button', value: '', canFill: false, canClick: false, sensitive: false, purpose: 'readonly', approval: ['click'] },
+      ],
+    },
+  })
+
+  expect(snapshot.controls.map(c => c.label)).toEqual(['New Item'])
+  expect(snapshot.spec?.items).toEqual([
+    { type: 'keyvalue', pairs: [{ key: 'Project', value: 'Demo' }, { key: 'Count', value: '12' }] },
+    { type: 'callout', content: 'Repaired callout content' },
+    { type: 'steps', steps: [{ title: 'Fetch' }, { title: 'Render', desc: 'Done' }] },
+    { type: 'stat', label: 'Total', value: '42' },
+    { type: 'segmented-control', options: ['All', 'Mine'] },
+  ])
+})
+
+it('keeps a single record count in the results toolbar and reuses the filter when switching views', () => {
+  const observation = {
+    ...sampleObservation,
+    records: [{ ...sampleObservation.records[0], tags: [] }],
+    coverage: { available: 2, partial: true, more: true },
+  }
+  const snapshot = buildPresentationSnapshot({
+    id: randomUUID(), sessionId: 'toolbar', siteName: 'Issues', view: 'dashboard', observation,
+  })
+  const { items } = compilePresentationToGenui(snapshot, { t: key => agentZh[key] })
+  const toolbar = items.find(node => node.type === 'row' && node.items[0]?.type === 'segmented-control')
+  const table = items.find(node => node.type === 'col' && node.items[0]?.type === 'table')
+  expect(toolbar.items).toMatchObject([
+    { type: 'segmented-control', value: agentZh.tableMode },
+    { type: 'badge', label: agentZh.totalRecords + ' 1' },
+    { type: 'input', id: table.items[0].filter, when: table.when },
+  ])
+  expect(items.some(node => node.type === 'stat' || node.type === 'grid')).toBe(false)
+})
+
+it('renders initially empty and loading tables without substituting previous details or reporting a false zero', () => {
+  for (const phase of ['loading', 'empty']) {
+    const current = { ...sampleObservation, id: randomUUID(), records: [], recordsState: phase }
+    const view = resolvePresentationView('auto', current)
+    expect(view).toBe('dashboard')
+    const input = { id: randomUUID(), sessionId: 'live-empty', siteName: 'Issues', observation: current, listing: sampleObservation, details: sampleObservation }
+    for (const mode of [view, 'details']) {
+      const snapshot = buildPresentationSnapshot({ ...input, view: mode })
+      expect(snapshot.observationId).toBe(current.id)
+      expect(snapshot.records).toEqual([])
+      expect(resolveMetric(snapshot, { kind: 'records_count' })).toBe(phase === 'loading' ? '—' : '0')
+    }
+    const spec = compilePresentationToGenui(buildPresentationSnapshot({ ...input, view }), { t: key => agentZh[key] })
+    expect(JSON.stringify(spec)).toContain('control:e1')
+  }
 })

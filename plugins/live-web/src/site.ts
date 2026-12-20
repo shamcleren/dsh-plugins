@@ -90,7 +90,8 @@ export function createSessionSite(rawUrl: string, name?: string): ManagedSite {
   if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('invalid-site')
   if (parsed.protocol === 'http:' && !isLocalHost(parsed.hostname)) throw new Error('invalid-site')
   if (isBlockedMetadataHost(parsed.hostname)) throw new Error('navigation-not-allowed')
-  parsed.hash = ''
+  // Preserve SPA hash routes (e.g. #/event-center) in entryUrl while stripping bare fragment anchors.
+  if (parsed.hash && !parsed.hash.startsWith('#/')) parsed.hash = ''
   const baseUrl = `${parsed.origin}${parsed.pathname}`
   const label = (name?.trim() || parsed.host).slice(0, 100)
   const id = `session-${createHash('sha256').update(parsed.origin).digest('hex').slice(0, 10)}`
@@ -167,7 +168,8 @@ export function navigationUrl(site: Site, value?: string, options?: { sessionMod
   if (!value) return options?.entryUrl ?? site.url
   const url = new URL(value)
   if (options?.sessionMode) {
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.hash) throw new Error('navigation-not-allowed')
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('navigation-not-allowed')
+    if (url.hash && !url.hash.startsWith('#/')) throw new Error('navigation-not-allowed')
     if (url.protocol === 'http:' && !isLocalHost(url.hostname)) throw new Error('navigation-not-allowed')
     if (isBlockedHost(url.hostname, site.blockedHosts)) throw new Error('navigation-not-allowed')
     if (url.origin !== new URL(site.url).origin) throw new Error('navigation-not-allowed')

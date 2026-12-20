@@ -55,7 +55,8 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
   const canAct = connection === 'connected' && !busy && state?.phase === 'ready' && !state.agentRunning
   const status = connection === 'disconnected' ? 'offline' : state?.phase === 'ready' && state.agentRunning ? 'thinking' : state?.phase
   const sites = state?.sites ?? []
-  const presentation = state?.presentation
+  const presentation = state?.presentation?.observationId && state.observation && state.observation.id !== state.presentation.observationId
+    ? undefined : state?.presentation
   const smartDefault = !human && !!presentation && (
     !!presentation.spec?.items.length
     || !!presentation.blueprint
@@ -67,7 +68,7 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
   const smartVisible = !human && !!presentation && (smart ?? smartDefault)
   const pageVisible = human || (preview ?? (!smartVisible && (state?.view === 'details' || !listing && state?.view !== 'results')))
   const logVisible = log ?? state?.view === 'results'
-  useEffect(() => { setPreview(undefined); setSmart(undefined) }, [state?.view, state?.generation, state?.details?.id, state?.presentation?.id, human])
+  useEffect(() => { setPreview(undefined); setSmart(undefined) }, [state?.view, state?.generation, presentation?.id ?? state?.details?.id, human])
   useEffect(() => { setLog(undefined) }, [state?.view, state?.generation, state?.executions.length])
   const openQuickUrl = (event: React.FormEvent) => {
     event.preventDefault()
@@ -164,6 +165,21 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
         </>}
       </div>
     </div>}
+    {login && state?.loginHandoff && state.loginHandoff.actions.length > 0 && <div className="lw-login-card" role="region" aria-label={t('quickLoginTitle')}>
+      <div className="lw-login-head">
+        <strong>{state.loginHandoff.title || t('quickLoginTitle')}</strong>
+        <span className="lw-caption">{t('quickLoginHelp')}</span>
+      </div>
+      <div className="lw-login-actions">
+        {state.loginHandoff.actions.map(action => <button
+          key={action.ref}
+          type="button"
+          className={action.primary ? 'lw-approve' : ''}
+          disabled={connection !== 'connected' || busy}
+          onClick={() => void perform('loginAction', { ref: action.ref, revision: state.revision })}
+        >{action.label}</button>)}
+      </div>
+    </div>}
     {login && <p className="lw-caption">{t('loginHelp')}</p>}
     {state?.browserReady && pageVisible && <LiveBrowser {...props} human={human && !busy && connection === 'connected'} keyboard={login} fit={!login} />}
     {smartVisible && presentation && <GenuiPresentation snapshot={presentation} store={store} t={t} live={!human} compact openBrowser={openBrowser} />}
@@ -173,7 +189,7 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
       {state.executionModes.map(mode => <button key={mode} disabled={!canAct} onClick={() => void perform('execute', { mode })}>{t(mode)}<Icon name="arrow" size={14} /></button>)}
     </div>}
     {state && !!state.executions.length && logVisible && <ExecutionLog state={state} t={t} />}
-    {listing && !smartVisible && <QueryResults key={listing.id} store={store} observation={listing} t={t} />}
+    {listing && !smartVisible && <QueryResults key={presentation?.id ?? listing.id} store={store} observation={listing} t={t} />}
   </section>
 }
 
@@ -186,7 +202,8 @@ export function BrowserOverlay(props: Props & { requests: EventTarget; openPanel
     requests.addEventListener('open', show); return () => requests.removeEventListener('open', show)
   }, [requests, sessionId])
   const login = state?.phase === 'human' && state.humanReason === 'login'
-  useEffect(() => { if (login && !seen.current) setOpened(true); seen.current = login }, [login])
+  const hasQuickLogin = login && !!state?.loginHandoff?.actions.length && !state.loginHandoff.hasPassword
+  useEffect(() => { if (login && !hasQuickLogin && !seen.current) setOpened(true); seen.current = login }, [login, hasQuickLogin])
   useEffect(() => { if (opened && dialog.current && !dialog.current.open) dialog.current.showModal(); if (!opened) dialog.current?.close() }, [opened])
   const human = state?.phase === 'human'
   const attention = state?.review?.id ?? state?.question?.id

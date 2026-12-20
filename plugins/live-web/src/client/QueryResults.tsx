@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AgentRecord, PageObservation } from '../agent-contract.js'
 import type { AgentTranslate } from '../agent-locales.js'
 import { errorHint } from './agent-errors.js'
+import { LiveDataStatus } from './LiveDataStatus.js'
 import { Icon } from './Icon.js'
 import { currentListing, type RecordFilters, type workspaceStore } from './workspace-store.js'
 
@@ -117,7 +118,8 @@ export function QueryResults({ store, observation, t, compact = false }: Props) 
       <h3>{t('queryResults')} <span aria-live="polite" aria-atomic="true">{filtered ? matches.length + ' / ' : ''}{records.length}</span></h3>
       {filtered && <button className="lw-link" onClick={reset}>{t('resetFilters')}</button>}
     </div>
-    {observation.truncated && <p className="lw-truncated">{t('truncated')}</p>}
+    <LiveDataStatus placement={compact ? 'coverage' : 'panel'} source={observation} store={store} observationId={observation.id} t={t} canAct={canAct}
+      presentationId={state?.phase !== 'human' && state?.observation?.id === observation.id && state.presentation?.observationId === observation.id ? state.presentation.id : undefined} />
     {!!records.length && <>
       <div className="lw-filter">
         <div className="lw-search">

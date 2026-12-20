@@ -5,6 +5,7 @@ import { AgentPanel, BrowserOverlay } from '../../src/client/AgentPanel.js'
 import { ComposerWebTrigger, SessionWebDock } from '../../src/client/SessionDock.js'
 import { agentStyles } from '../../src/client/agent-styles.js'
 import { importedStyles } from '../../src/client/styles.js'
+import { readWorkspaceState } from '../../src/client/workspace-store.js'
 import { ToolCard } from '../../src/client/ToolCard.js'
 import { agentZh, agentEn, type AgentTranslate } from '../../src/agent-locales.js'
 import { AgentState, type AgentRemote, type ManagedSiteInfo } from '../../src/agent-contract.js'
@@ -224,14 +225,22 @@ const openSpecSnapshot = buildPresentationSnapshot({
       { type: 'segmented-control', id: 'panel_tab', options: ['决策选择', '卡片漫游'], value: '决策选择' },
       { $bind: 'records_choices', mode: 'single', when: { field: 'panel_tab', op: 'eq', value: '决策选择' } },
       { $bind: 'records_cards', layout: 'carousel', when: { field: 'panel_tab', op: 'eq', value: '卡片漫游' } },
+      { type: 'keyvalue', items: [{ label: '配额模式', value: '实时推演' }] },
+      { type: 'keyvalue' },
       { type: 'submit', label: '填入控制台（需确认）', action: 'fill:c1', groups: ['nodes'] },
     ],
   },
 })
+const liveTest = (window as Window & { liveTest?: { result: string; call: AgentRemote['call'] } }).liveTest
+if (liveTest) {
+  remote.call = (method, payload) => liveTest.call(method, payload)
+  remote.state = readWorkspaceState(remote.call)
+}
 const snapshotToolResult = JSON.stringify({ ...value, presentation: dashboardSnapshot })
 const detailsToolResult = JSON.stringify({ ...value, presentation: detailsSnapshot })
 const openSpecToolResult = JSON.stringify({ ...value, presentation: openSpecSnapshot })
 createRoot(document.getElementById('root')!).render(<>
+  {liveTest && <ToolCard {...props} result={liveTest.result} openPanel={openPanel} openBrowser={openBrowser} />}
   {query.has('chat') && <ToolCard {...props} result={toolResult} openPanel={openPanel} openBrowser={openBrowser} />}
   {query.has('snapshot') && <ToolCard {...props} result={snapshotToolResult} openPanel={openPanel} openBrowser={openBrowser} />}
   {query.has('details-snap') && <ToolCard {...props} result={detailsToolResult} openPanel={openPanel} openBrowser={openBrowser} />}
@@ -240,6 +249,6 @@ createRoot(document.getElementById('root')!).render(<>
     <SessionWebDock {...props} openPanel={openPanel} openBrowser={openBrowser} />
     <ComposerWebTrigger {...props} openPanel={openPanel} />
   </>}
-  {!query.has('dock') && <AgentPanel {...props} openBrowser={openBrowser} />}
+  {!liveTest && !query.has('dock') && <AgentPanel {...props} openBrowser={openBrowser} />}
   <BrowserOverlay {...props} requests={requests} openPanel={openPanel} />
 </>)

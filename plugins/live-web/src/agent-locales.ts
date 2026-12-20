@@ -1,4 +1,8 @@
 export const agentZh = {
+  batchRows: '记录', batchSort: '每组单独排序',
+  refreshData: '刷新数据', readMoreRows: '继续读取', partialRecords: '仅统计已读取记录',
+  liveBindings: '数据随网页更新', liveScope: '仅绑定字段随网页更新，文字说明保留生成时的内容。',
+  moreOnPage: '其余记录请在原网页查看或缩小搜索范围。',
   languageCode: 'zh', inspectRequest: '请只读查看原列表第 {position} 条记录 {name} 的详情。',
   filterRecords: '在已读取的记录中搜索', clearSearch: '清空搜索', allTypes: '全部', filterTag: '按标签筛选', removeTag: '移除标签',
   resetFilters: '清空筛选', noMatches: '没有匹配的记录，试试减少筛选条件。', showAll: '显示全部记录', showMore: '显示更多记录',
@@ -65,12 +69,19 @@ export const agentZh = {
   quickOpenTrigger: '接入实时网页',
   dockLoginAction: '打开登录页',
   dockLoginNotice: '需要你在原网页完成登录，登录信息不会进入对话。',
+  quickLoginTitle: '直接点击完成网页登录',
+  quickLoginHelp: '点击后将直接操作当前登录页，完成登录自动继续任务；凭据不会进入对话。',
+  tlsCertError: '目标网站的 HTTPS 证书校验未通过（例如证书过期或不受信任），Live Web 不会绕过证书安全检查。',
   savedSitesShort: '常用站点',
   manageSitesLink: '管理常用站点…',
 } as const
 export type AgentLocaleKey = keyof typeof agentZh
 export type AgentTranslate = (key: AgentLocaleKey) => string
 export const agentEn: Record<AgentLocaleKey, string> = {
+  batchRows: 'Records', batchSort: 'Each group sorts independently',
+  refreshData: 'Refresh data', readMoreRows: 'Read more', partialRecords: 'Counts cover captured records only',
+  liveBindings: 'Live data', liveScope: 'Only bound values update. Commentary reflects the original capture.',
+  moreOnPage: 'Open the original page or narrow your search to see remaining records.',
   languageCode: 'en', inspectRequest: 'Inspect item {position} from the original list, {name}, in read-only mode.',
   filterRecords: 'Search captured records', clearSearch: 'Clear search', allTypes: 'All', filterTag: 'Filter by tag', removeTag: 'Remove tag',
   resetFilters: 'Clear filters', noMatches: 'No matches. Try fewer filters.', showAll: 'Show all records', showMore: 'Show more records',
@@ -134,6 +145,9 @@ export const agentEn: Record<AgentLocaleKey, string> = {
   quickOpenTrigger: 'Open live webpage',
   dockLoginAction: 'Open sign-in page',
   dockLoginNotice: 'Sign in on the original webpage; credentials never enter the chat.',
+  quickLoginTitle: 'One-click webpage sign-in',
+  quickLoginHelp: 'Click directly to sign in on the live page; the session resumes automatically and credentials never enter chat.',
+  tlsCertError: 'The target website failed HTTPS TLS certificate verification (expired or untrusted). Live Web does not bypass TLS checks.',
   savedSitesShort: 'Saved sites',
   manageSitesLink: 'Manage saved sites…',
 }
