@@ -2,9 +2,16 @@ import type { ServerResponse } from 'node:http'
 import type { CDPSession, Page } from 'playwright'
 import { FRAME_HEADER_BYTES, INITIAL_VIEWPORT, LIVE_TYPE, MAX_FRAME_BYTES } from './live-protocol.js'
 
-const INTERVAL = 40
+const INTERVAL = 1000 / 60
 const KEEPALIVE = 1500
 const MAX_VIEWERS = 3
+
+// Chrome window insets can make the compositor smaller than the emulated viewport.
+// Align them before requesting frames, including the initial unresized view.
+export async function fitContents(cdp: CDPSession, width: number, height: number): Promise<void> {
+  const { windowId } = await cdp.send('Browser.getWindowForTarget')
+  await cdp.send('Browser.setContentsSize', { windowId, width, height })
+}
 
 /** The active page produces frames only while the owner has a viewer. */
 export class BrowserStream {
@@ -112,6 +119,10 @@ export class BrowserStream {
         await previous.send('Page.stopScreencast').catch(() => {})
       }
       if (!wanted || this.disposed || !this.viewers.size || this.source?.cdp !== wanted) return
+      const viewport = this.source.page.viewportSize()
+      // Some providers have no window controls. Keep the per-frame size check in either case.
+      if (viewport) await fitContents(wanted, viewport.width, viewport.height).catch(() => {})
+      if (this.disposed || !this.viewers.size || this.source?.cdp !== wanted) return
       this.active = wanted
       wanted.on('Page.screencastFrame', this.frame)
       try {

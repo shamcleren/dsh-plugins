@@ -5,10 +5,15 @@ import type { AgentRecord, PageDocument, PageBlock, PageField, TableRowAction } 
 export function createPageTracker({ epoch, card }: { epoch: string; card: string }) {
   let dirty = false, serial = 0
   const ids = new WeakMap<Element, { key: string; owner: Element | null; signature: string }>()
-  const observer = new MutationObserver(() => { dirty = true })
-  const mark = () => { dirty = true }
+  let wake: ((changed: boolean) => void) | undefined
+  const mark = () => {
+    dirty = true
+    wake?.(true)
+    wake = undefined
+  }
+  const observer = new MutationObserver(mark)
   const roots = new Set<Document | ShadowRoot>()
-  const disconnect = () => {
+  const detach = () => {
     observer.disconnect()
     for (const root of roots) {
       root.removeEventListener('input', mark, true)
@@ -17,10 +22,17 @@ export function createPageTracker({ epoch, card }: { epoch: string; card: string
     roots.clear()
   }
   return {
-    disconnect,
-    changed: () => dirty || observer.takeRecords().length > 0,
+    disconnect() { detach(); wake?.(false); wake = undefined },
+    changed() {
+      if (observer.takeRecords().length) mark()
+      return dirty
+    },
+    waitForChange() {
+      if (dirty) return Promise.resolve(true)
+      return new Promise<boolean>(resolve => { wake = resolve })
+    },
     watch(next: Array<Document | ShadowRoot>) {
-      disconnect()
+      detach()
       dirty = false
       for (const root of next) {
         roots.add(root)

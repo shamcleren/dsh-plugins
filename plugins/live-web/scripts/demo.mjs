@@ -49,7 +49,7 @@ try {
 - id: live-web-browser
   config:
     enabled: true
-    channel: chrome
+    autoInstall: true
     headless: true
     automationMode: standard
     snapshotDir: ${JSON.stringify(join(scratch, 'browser-artifacts'))}${process.env.DSH_LIVE_WEB_BROWSER_STATE ?? process.env.DSH_SAAS_BROWSER_STATE ? '\n    storageStatePath: ' + JSON.stringify(resolve((process.env.DSH_LIVE_WEB_BROWSER_STATE ?? process.env.DSH_SAAS_BROWSER_STATE)!)) : ''}

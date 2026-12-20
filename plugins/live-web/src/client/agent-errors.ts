@@ -7,6 +7,7 @@ const hints: Record<string, AgentLocaleKey> = {
   'workspace-busy': 'busyHelp', 'stale-question': 'staleQuestion', 'invalid-answers': 'requiredHelp',
   'stale-observation': 'stale', 'page-changed-observe-again': 'stale', 'unknown-control': 'stale', 'record-unavailable': 'stale',
   'stale-handoff': 'staleHandoff', 'login-required': 'loginRequired', 'takeover-required': 'staleHandoff',
+  'browser-install-required': 'browserInstallHelp', 'browser-provider-incompatible': 'browserProviderHelp',
   'browser-not-ready': 'browserNotReady', 'not-configured': 'notConfigured', 'read-only': 'readOnlyHelp',
   'select-first': 'selectFirst', 'execution-not-authorized': 'notAuthorized', 'fill-not-authorized': 'notAuthorized',
   'click-not-authorized': 'notAuthorized', 'navigation-not-authorized': 'notAuthorized',

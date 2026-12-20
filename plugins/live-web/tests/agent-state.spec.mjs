@@ -274,7 +274,7 @@ it('surfaces owner-only loginHandoff actions (stripped from model output) and au
   const postLoginObs = { ...observed([row('Build #1', 'r0')]), url: 'https://devops.example.test/console/', title: 'DevOps 首页' }
   vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValueOnce(undefined)
   vi.spyOn(AgentBrowser.prototype, 'inspectLoginPage').mockResolvedValueOnce(handoff)
-  vi.spyOn(AgentBrowser.prototype, 'clickLoginAction').mockResolvedValueOnce(postLoginObs)
+  const click = vi.spyOn(AgentBrowser.prototype, 'clickLoginAction').mockResolvedValueOnce(postLoginObs)
   vi.spyOn(AgentBrowser.prototype, 'restoreViewport').mockResolvedValueOnce(undefined)
 
   const execContext = exec()
@@ -289,9 +289,15 @@ it('surfaces owner-only loginHandoff actions (stripped from model output) and au
   const ownerState = await state()
   expect(ownerState.loginHandoff).toEqual(handoff)
 
-  // Clicking "快速登录" completes sign-in, updates presentation, and queues continuation automatically.
-  const clicked = await call('loginAction', { ref: 'l0', revision: ownerState.revision })
-  expect(clicked.ok).toBe(true)
+  // The agent can finish its turn between rendering the button and the next owner poll.
+  idle()
+  expect((await state()).revision).toBeGreaterThan(ownerState.revision)
+  const action = { ref: ownerState.loginHandoff.actions[0].ref, revision: ownerState.revision }
+  expect(await call('loginAction', { ...action, ref: 'unknown' })).toMatchObject({ ok: false, error: { code: 'stale-handoff' } })
+  const [clicked, duplicate] = await Promise.all([call('loginAction', action), call('loginAction', action)])
+  expect(clicked).toMatchObject({ ok: true })
+  expect(duplicate.ok).toBe(false)
+  expect(click).toHaveBeenCalledOnce()
   expect(clicked.value).toMatchObject({ phase: 'queued', presentation: { observationId: postLoginObs.id } })
   expect(clicked.value.loginHandoff).toBeUndefined()
   expect(prompt).toHaveBeenCalledOnce()
@@ -400,6 +406,64 @@ it('keeps the selected identity for duplicate titles and rejects ambiguous legac
   expect((await call('followup', { ...input, recordIds: ['r2'] })).ok).toBe(true)
   expect((await state()).selectedId).toBe('r2')
   expect(prompt.mock.calls[0][0].content[0].text).toContain('第 2 条')
+})
+
+it('rejects unauthenticated, non-owner, stale or invalid workspace update subscriptions', async () => {
+  const register = vi.spyOn(ctx.webServer, 'register')
+  await apply(ctx, { siteFile: join(directory, 'site.json') })
+  const route = register.mock.calls.find(([r]) => r.path === '/api/live-web/updates')[0]
+  vi.spyOn(AgentBrowser.prototype, 'ready', 'get').mockReturnValue(true)
+  const { revision, generation } = await state()
+  const request = (method = 'GET', params = {}) => {
+    const response = { writeHead: vi.fn().mockReturnThis(), end: vi.fn() }
+    route.handler({ method, url: route.path + '?' + new URLSearchParams({ sessionId, revision, generation, ...params }) }, response)
+    return response.writeHead.mock.calls[0][0]
+  }
+  ctx.connection = { admit: vi.fn().mockReturnValueOnce({ rejection: 401 })
+    .mockReturnValueOnce({ peer: { principal: { kind: 'guest' } } })
+    .mockReturnValue({ peer: { principal: { kind: 'owner' } } }) }
+  expect(request()).toBe(401)
+  expect(request()).toBe(403)
+  expect(request('POST')).toBe(403)
+  for (const params of [{ generation: randomUUID() }, { sessionId: 'other' }, { revision: revision + 1 }, { revision: '' }, { revision: -1 }]) {
+    expect(request('GET', params)).toBe(404)
+  }
+})
+
+it('acknowledges interactive input without a full workspace only after validation and dispatch', async () => {
+  vi.spyOn(AgentBrowser.prototype, 'ready', 'get').mockReturnValue(true)
+  vi.spyOn(AgentBrowser.prototype, 'login', 'get').mockReturnValue(false)
+  const input = vi.spyOn(AgentBrowser.prototype, 'input').mockResolvedValue()
+  const click = { epoch: 1, input: { kind: 'click', x: 30, y: 20 } }
+  expect((await call('input', { ...click, ackOnly: true })).error.code).toBe('takeover-required')
+  expect((await call('takeover')).ok).toBe(true)
+  expect((await call('input', { ...click, input: {}, ackOnly: true })).ok).toBe(false)
+  expect(input).not.toHaveBeenCalled()
+  expect(await call('input', { ...click, ackOnly: true })).toEqual({ ok: true, value: null })
+  expect(input).toHaveBeenCalledExactlyOnceWith(click.input, click.epoch)
+  expect((await call('input', click)).value.phase).toBe('human')
+})
+
+it('focuses only the current headed page on explicit handoff and waits for the owner to resume', async () => {
+  vi.spyOn(AgentBrowser.prototype, 'url', 'get').mockReturnValue('https://portal.example.test/agents')
+  const focus = vi.spyOn(AgentBrowser.prototype, 'focusBrowser').mockResolvedValue()
+  const available = vi.spyOn(AgentBrowser.prototype, 'nativeAvailable', 'get').mockReturnValue(false)
+  vi.spyOn(AgentBrowser.prototype, 'ready', 'get').mockReturnValue(true)
+  vi.spyOn(AgentBrowser.prototype, 'act').mockResolvedValue(observed([row('First')]))
+  vi.spyOn(AgentBrowser.prototype, 'restoreViewport').mockResolvedValue()
+  vi.spyOn(AgentBrowser.prototype, 'refreshLoginState').mockResolvedValue(false)
+  await tools.get('web_browse').execute({ action: 'observe' }, exec())
+  const { generation, revision } = await state()
+  expect((await call('focusBrowser', { generation, revision })).error.code).toBe('browser-not-ready')
+  available.mockReturnValue(true)
+  expect((await call('focusBrowser', { generation: randomUUID(), revision })).error.code).toBe('stale-handoff')
+  expect(focus).not.toHaveBeenCalled()
+  const handoff = await call('focusBrowser', { generation, revision })
+  expect(handoff.value).toMatchObject({ phase: 'human', operation: 'native-browser' })
+  expect(focus).toHaveBeenCalledOnce()
+  expect(prompt).not.toHaveBeenCalled()
+  expect((await call('resume', { revision: handoff.value.revision })).ok).toBe(true)
+  expect(prompt).toHaveBeenCalledOnce()
 })
 
 it('coalesces concurrent reads, skips busy and human phases, and waits for owned refresh work on unload', async () => {

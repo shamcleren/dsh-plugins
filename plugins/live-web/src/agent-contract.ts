@@ -247,6 +247,7 @@ export const AgentState = z.object({
   observation: PageObservation.optional(), listing: PageObservation.optional(), details: PageObservation.optional(), selected: AgentRecord.optional(), executionModes: z.array(z.enum(['debug', 'use'])).default([]), question: Question.optional(), selectedId: z.string().optional(),
   presentation: PresentationSnapshot.optional(),
   review: ActionReview.optional(), approvalEnabled: z.boolean().optional(),
+  nativeAvailable: z.boolean().optional(),
   humanReason: z.enum(['login', 'requested']).optional(), loginHandoff: LoginHandoff.optional(), blockedOrigin: z.string().optional(), error: z.string().optional(),
   agentRunning: z.boolean().default(false), browserReady: z.boolean(), revision: z.number().int(),
   generation: z.string().uuid().optional(),
@@ -266,6 +267,7 @@ export const HumanInput = z.discriminatedUnion('kind', [
 ])
 export type HumanInput = z.infer<typeof HumanInput>
 export interface AgentRemote {
+  updates?(base: AgentState, signal: AbortSignal, receive: (state: AgentState) => void): Promise<void>
   state(sessionId: string, signal?: AbortSignal, previous?: AgentState): Promise<AgentState>
   call(method: string, payload: unknown, signal?: AbortSignal): Promise<unknown>
   frame(sessionId: string, signal: AbortSignal, approvalId?: string): Promise<Blob>

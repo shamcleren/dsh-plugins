@@ -13,12 +13,14 @@ import { z } from 'zod'
 import { executionRule } from './agent-execution.js'
 import { createSessionSite, SiteId, SiteRegistry, type ManagedSite, type Site } from './site.js'
 import { FRAME_PATH, LIVE_PATH } from './live-protocol.js'
+import { WorkspaceFeed } from './workspace-feed.js'
+import { UPDATES_PATH } from './workspace-protocol.js'
 import { registerRpc } from './web.js'
 import { AgentBrowser } from './agent-browser.js'
 import { agentEn, agentZh } from './agent-locales.js'
 import {
   AGENT_CHANNEL, BROWSER_TOOL, VIEW_TOOL, ASK_TOOL,
-  AgentSession, BrowserArgs, HumanInput, PresentationBlueprint, PresentationView, Question,
+  AgentSession, BrowserArgs, HumanInput, LoginAction, PresentationBlueprint, PresentationView, Question,
   type AgentState, type PageObservation, type SiteSummary,
 } from './agent-contract.js'
 import { buildPresentationSnapshot, resolvePresentationView } from './presentation.js'
@@ -51,6 +53,7 @@ interface Workspace {
   entryUrl?: string
   site: Site
   state: AgentState
+  feed?: WorkspaceFeed
   browser: AgentBrowser
   pending?: Promise<unknown>
   refreshing?: Promise<void>
@@ -167,6 +170,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     for (const item of workspaces.values()) {
       syncSites(item)
       item.state.revision++
+      item.feed?.publish()
     }
   }
   const canSwitchInAgentTurn = (item: Workspace): boolean => !item.pending && !item.refreshing
@@ -178,9 +182,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     && !item.intentPending
     && !item.state.agentRunning
   const touch = (item: Workspace): void => { item.lastActiveAt = Date.now() }
-  const evict = (sessionId: string, item: Workspace): Promise<void> => {
+  const evict = (sessionId: string, item: Workspace, reclaim = false): Promise<void> => {
     workspaces.delete(sessionId)
-    return track(item.browser.close().catch(() => {}))
+    item.feed?.close()
+    return track(item.browser.close(reclaim).catch(() => {}))
   }
   function evictOldestIdle(): boolean {
     let oldestKey: string | undefined
@@ -200,8 +205,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (stopping) return
     const now = Date.now()
     for (const [key, candidate] of [...workspaces]) {
+      expireApproval(candidate)
       if (now - candidate.lastActiveAt >= idleTimeoutMs && isIdle(candidate)) {
-        void evict(key, candidate)
+        void evict(key, candidate, true)
       }
     }
   }
@@ -239,6 +245,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       takingOver: false,
       lastActiveAt: Date.now(),
     }
+    item.feed = new WorkspaceFeed(item.state, () => track(syncVisiblePage(item)))
+    item.browser.onPageChange = item.feed.invalidate
     workspaces.set(sessionId, item)
     const agent = ctx.agents.get(SessionId(sessionId))
     if (agent?.status === 'idle') {
@@ -303,11 +311,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   function updated(item: Workspace): void {
     item.state.revision++; item.state.browserReady = item.browser.ready
+    item.state.nativeAvailable = item.browser.nativeAvailable
     item.state.blockedOrigin = item.browser.blockedOrigin
     item.state.currentUrl = item.browser.url && item.browser.url !== 'about:blank' ? item.browser.url : (item.entryUrl ?? item.site.url)
     item.state.executions = structuredClone(item.browser.executions.results)
     item.state.review = item.browser.approvals.review
     syncSites(item)
+    item.feed?.publish()
   }
   function observed(item: Workspace, observation: NonNullable<AgentState['observation']>): void {
     item.state.observation = observation
@@ -391,6 +401,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     try { await refresh } finally { delete item.refreshing }
   }
 
+  async function syncVisiblePage(item: Workspace): Promise<void> {
+    if (stopping || workspaces.get(item.state.sessionId) !== item) return
+    expireApproval(item)
+    if (item.state.browserReady !== item.browser.ready || item.state.blockedOrigin !== item.browser.blockedOrigin) updated(item)
+    if (item.refreshing) await item.refreshing
+    await refreshPresentation(item, 'poll')
+  }
+
   async function failedCardAction(item: Workspace, error: unknown): Promise<void> {
     const code = error instanceof Error && /^[a-z-]+$/.test(error.message) ? error.message : 'browser-operation-failed'
     if (code === 'page-changed-observe-again' || code === 'stale-observation') {
@@ -435,6 +453,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (status === 'running') touch(item)
     if (status === 'running' && /^(model-auth|agent-turn)/.test(item.state.error ?? '')) { delete item.state.error; if (item.state.phase === 'failed') item.state.phase = 'queued' }
     if (status === 'idle' && item.state.phase === 'queued') item.state.phase = 'ready'
+    if (status === 'idle') item.feed?.invalidate()
     updated(item)
   })
   ctx.on('session/event', (session, event) => {
@@ -443,7 +462,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
   const output = (item: Workspace, includePresentation = false) => {
     // Historical views and owner-only login controls stay out of model context.
-    const { listing: _listing, details: _details, review, sites: _sites, presentation, loginHandoff: _loginHandoff, ...current } = item.state
+    const { listing: _listing, details: _details, review, sites: _sites, presentation, loginHandoff: _loginHandoff, nativeAvailable: _nativeAvailable, ...current } = item.state
     return {
       result: JSON.stringify({
         ...current,
@@ -457,7 +476,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (item.pending || stopping) throw new Error('workspace-busy')
     touch(item)
     const job = track(action()); item.pending = job
-    try { return await job } finally { if (item.pending === job) delete item.pending; touch(item) }
+    try { return await job } finally {
+      if (item.pending === job) delete item.pending
+      touch(item)
+      // A tracker can fire while the action owns the page. Re-check after releasing it.
+      if (item.state.phase === 'ready') item.feed?.invalidate()
+    }
   }
   function expireApproval(item: Workspace): void {
     if (item.state.phase === 'awaiting_approval' && !item.browser.approvals.review) {
@@ -476,7 +500,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     reaper.unref()
     return async () => {
       clearInterval(reaper)
-      stopping = true; lifetime.abort(); await Promise.allSettled([...jobs])
+      stopping = true; lifetime.abort()
+      for (const item of workspaces.values()) item.feed?.close()
+      await Promise.allSettled([...jobs])
       await Promise.allSettled([...workspaces.values()].map(item => item.browser.close())); workspaces.clear()
     }
   }, 'live-web: browser sessions and requests')
@@ -608,6 +634,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       item.state.title = snapshot.title
       item.state.presentation = snapshot
       updated(item)
+      item.feed?.invalidate()
       return output(item, true)
     },
   }))
@@ -784,30 +811,44 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           }
         }
       } else if (method !== 'view' && item.state.phase === 'awaiting_approval') throw new Error('approval-pending')
-      else if (method === 'takeover') {
+      else if (method === 'focusBrowser') {
+        if (!item.browser.nativeAvailable || item.state.review) throw new Error('browser-not-ready')
+        if (input.generation !== item.state.generation || input.revision !== item.state.revision) throw new Error('stale-handoff')
+        if (item.takingOver || item.intentPending || item.state.agentRunning || !['human', 'ready'].includes(item.state.phase)) throw new Error('workspace-busy')
+        await exclusive(item, async () => {
+          await item.browser.focusBrowser()
+          item.state.phase = 'human'
+          item.state.humanReason = item.browser.login ? 'login' : 'requested'
+          delete item.state.loginHandoff
+          item.state.operation = 'native-browser'
+          updated(item)
+        })
+      } else if (method === 'takeover') {
         if (!item.browser.ready) throw new Error('browser-not-ready')
         if (item.takingOver || item.intentPending) throw new Error('workspace-busy')
         item.takingOver = true; updated(item)
         await item.pending?.catch(() => {})
         item.state.phase = 'human'; item.state.humanReason = item.browser.login ? 'login' : 'requested'
         item.state.loginHandoff = item.browser.login ? await item.browser.inspectLoginPage().catch(() => undefined) : undefined
+        item.state.operation = 'takeover'
         item.state.view = 'details'; item.takingOver = false; updated(item)
       } else if (method === 'loginAction') {
-        const parsed = z.object({ ref: z.string().min(1).max(30), revision: z.number().int() }).parse(input)
-        if (item.state.phase !== 'human' || item.state.humanReason !== 'login' || parsed.revision !== item.state.revision) throw new Error('stale-handoff')
+        const ref = LoginAction.shape.ref.parse(input.ref)
+        // Only a new inspection invalidates the button. Agent status events also bump the workspace revision.
+        const action = item.state.loginHandoff?.actions.find(action => action.ref === ref)
+        if (item.state.phase !== 'human' || item.state.humanReason !== 'login' || !action) throw new Error('stale-handoff')
         if (item.pending || item.takingOver || item.intentPending) throw new Error('workspace-busy')
-        const clickedLabel = item.state.loginHandoff?.actions.find(action => action.ref === parsed.ref)?.label ?? ''
         let completedObservation: PageObservation | undefined
         await exclusive(item, async () => {
           item.state.phase = 'working'; item.state.operation = 'login-action'; delete item.state.error; updated(item)
           try {
-            const observation = await item.browser.clickLoginAction(parsed.ref, AbortSignal.any([signal, lifetime.signal]))
+            const observation = await item.browser.clickLoginAction(ref, AbortSignal.any([signal, lifetime.signal]))
             if (observation) {
               completedObservation = observation
               await item.browser.restoreViewport().catch(() => {})
               presentObservation(item, observation)
             } else {
-              item.state.phase = 'human'; item.state.humanReason = 'login'
+              item.state.phase = 'human'; item.state.humanReason = 'login'; item.state.operation = 'login-verification'
               item.state.loginHandoff = item.browser.loginHandoff
             }
           } catch (error) {
@@ -818,9 +859,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         })
         if (completedObservation) {
           try {
-            const labelHint = clickedLabel ? JSON.stringify(clickedLabel) : '登录按钮'
             await intent(item, `login:${completedObservation.id}`,
-              `用户已在实时网页界面直接点击 ${labelHint} 完成登录，页面已进入 ${JSON.stringify(completedObservation.title || completedObservation.url)}（${completedObservation.url}）。请直接基于最新页面继续刚才的任务，并用 ${VIEW_TOOL} 呈现可交互界面。`)
+              `用户已在实时网页界面直接点击 ${JSON.stringify(action.label)} 完成登录，页面已进入 ${JSON.stringify(completedObservation.title || completedObservation.url)}（${completedObservation.url}）。请直接基于最新页面继续刚才的任务，并用 ${VIEW_TOOL} 呈现可交互界面。`)
           } catch { item.state.error = 'approval-continuation-failed'; updated(item) }
         }
       } else if (method === 'resume') {
@@ -970,6 +1010,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             updated(item)
           }
         })
+        // Input needs only an acknowledgement. Reviews are delivered by the
+        // shared state stream or its RPC fallback.
+        if (input.ackOnly === true) return { ok: true as const, value: null }
       } else if (method === 'select') {
         if (item.state.phase !== 'ready' || item.state.agentRunning) throw new Error('workspace-busy')
         const observation = item.state.listing ?? item.state.observation
@@ -1013,6 +1056,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return { ok: false as const, error: { code, message: code, details: {} } }
     }
   })()))
+
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: UPDATES_PATH, handler: (request, response) => {
+    const admission = ctx.connection.admit(request)
+    if ('rejection' in admission) { response.writeHead(admission.rejection).end(); return }
+    if (admission.peer.principal.kind !== 'owner' || request.method !== 'GET') { response.writeHead(403).end(); return }
+    const query = new URL(request.url ?? '', 'http://127.0.0.1').searchParams
+    const session = AgentSession.safeParse(query.get('sessionId'))
+    const item = session.success ? workspaces.get(session.data) : undefined
+    const rawRevision = query.get('revision')
+    const revision = Number(rawRevision)
+    if (stopping || !item?.feed || !item.browser.ready || !rawRevision || !/^\d+$/.test(rawRevision) || !Number.isSafeInteger(revision) ||
+      revision > item.state.revision || query.get('generation') !== item.state.generation) { response.writeHead(404).end(); return }
+    item.feed.connect(response, revision)
+  } }), 'live-web: authenticated workspace updates')
 
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: FRAME_PATH, handler: async (request, response) => {
     const admission = ctx.connection.admit(request)

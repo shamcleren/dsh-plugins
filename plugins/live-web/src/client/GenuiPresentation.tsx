@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { type BlockInteractionState, ErrorBoundary, GenuiActionContext, GenuiBlock } from '@changfenhuang/dsh-genui/embed'
 import type { PresentationSnapshot } from '../agent-contract.js'
 import type { AgentTranslate } from '../agent-locales.js'
@@ -56,10 +56,10 @@ function submittedValue(payload: Record<string, unknown>, fieldId?: string): str
   return ''
 }
 
-export function GenuiPresentation({ snapshot, store, t, live, compact = false, openPanel, openBrowser }: Props) {
+export const GenuiPresentation = memo(function GenuiPresentation({ snapshot, store, t, live, compact = false, openPanel, openBrowser }: Props) {
   const storeSnap = useSyncExternalStore(
-    store ? store.subscribe : noopSubscribe,
-    store ? store.getSnapshot : () => emptySnapshot,
+    live && store ? store.subscribe : noopSubscribe,
+    live && store ? store.getSnapshot : () => emptySnapshot,
   )
   const [error, setError] = useState('')
   const state = storeSnap.state
@@ -201,4 +201,4 @@ export function GenuiPresentation({ snapshot, store, t, live, compact = false, o
       <div>{t('source')} · {snapshot.url}</div>
     </details>}
   </div>
-}
+})

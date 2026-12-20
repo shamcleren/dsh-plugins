@@ -1,6 +1,7 @@
 import { ApprovalCard } from './ApprovalCard.js'
 import { GenuiPresentation } from './GenuiPresentation.js'
 import { LiveBrowser } from './LiveBrowser.js'
+import { QuickLogin } from './QuickLogin.js'
 import { Icon } from './Icon.js'
 import { QueryResults } from './QueryResults.js'
 import { SiteManager } from './SiteManager.js'
@@ -9,7 +10,7 @@ import { ErrorBoundary, GenuiActionContext, GenuiBlock, type GenuiSpec } from '@
 import type { AgentRemote, Question, AgentState } from '../agent-contract.js'
 import type { AgentTranslate } from '../agent-locales.js'
 import { plain } from './spec.js'
-import { currentListing, workspaceStore } from './workspace-store.js'
+import { currentListing, workspaceStatus, workspaceStore } from './workspace-store.js'
 import { errorHint } from './agent-errors.js'
 
 type Props = { sessionId: string; remote: AgentRemote; t: AgentTranslate }
@@ -35,7 +36,8 @@ function ExecutionLog({ state, t }: { state: AgentState; t: AgentTranslate }) {
 
 export function AgentPanel(props: Props & { openBrowser: () => void }) {
   const { remote, sessionId, t, openBrowser } = props
-  const { state, connection, retry, store, busy = false } = useWorkspace(props)
+  const workspace = useWorkspace(props)
+  const { state, connection, retry, store, busy = false, pendingLoginRef } = workspace
   const [error, setError] = useState('')
   const [sitesMode, setSitesMode] = useState<'list' | 'add' | 'save-session' | null>(null)
   const [preview, setPreview] = useState<boolean>()
@@ -53,7 +55,7 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
   const login = human && state.humanReason === 'login'
   const selected = listing && !state?.selectedId && !details ? undefined : state?.selected
   const canAct = connection === 'connected' && !busy && state?.phase === 'ready' && !state.agentRunning
-  const status = connection === 'disconnected' ? 'offline' : state?.phase === 'ready' && state.agentRunning ? 'thinking' : state?.phase
+  const status = workspaceStatus(workspace)
   const sites = state?.sites ?? []
   const presentation = state?.presentation?.observationId && state.observation && state.observation.id !== state.presentation.observationId
     ? undefined : state?.presentation
@@ -84,7 +86,7 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
       <div>
         <h2>{state?.siteName || t('title')}</h2>
         <div className="lw-meta">
-          <span role="status" className={'lw-agent-status ' + status}><i />{status ? t(status) : t('loading')}</span>
+          <span role="status" className={'lw-agent-status ' + status}><i />{t(status)}</span>
           {state?.siteSource === 'session' && <span className="lw-session-chip">{t('sessionSite')}</span>}
           {state?.configured && <span><Icon name="shield" size={13} />{t(state.approvalEnabled ? 'approvalEnabled' : state.executionEnabled ? 'protected' : 'readonly')}</span>}
         </div>
@@ -159,29 +161,20 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
       <div>
         {state.siteSource === 'session' && <button disabled={connection !== 'connected' || busy} onClick={() => setSitesMode('save-session')}>{t('saveSessionSite')}</button>}
         {state.browserReady && <>
+          {state.nativeAvailable && !state.agentRunning && !state.review && (human || state.phase === 'ready') &&
+            <button disabled={connection !== 'connected' || busy} title={t('nativeHelp')}
+              onClick={() => void perform('focusBrowser', { generation: state.generation, revision: state.revision })}>{t('focusBrowser')}</button>}
           <button className={human ? 'lw-approve' : ''} disabled={connection !== 'connected' || busy || !!state.review}
             onClick={() => void perform(human ? 'resume' : 'takeover', { revision: state.revision })}>{t(human ? 'resume' : 'takeover')}</button>
           <button aria-label={t('browserExpand')} title={t('browserExpand')} disabled={connection !== 'connected'} onClick={openBrowser}><Icon name="expand" /></button>
         </>}
       </div>
     </div>}
-    {login && state?.loginHandoff && state.loginHandoff.actions.length > 0 && <div className="lw-login-card" role="region" aria-label={t('quickLoginTitle')}>
-      <div className="lw-login-head">
-        <strong>{state.loginHandoff.title || t('quickLoginTitle')}</strong>
-        <span className="lw-caption">{t('quickLoginHelp')}</span>
-      </div>
-      <div className="lw-login-actions">
-        {state.loginHandoff.actions.map(action => <button
-          key={action.ref}
-          type="button"
-          className={action.primary ? 'lw-approve' : ''}
-          disabled={connection !== 'connected' || busy}
-          onClick={() => void perform('loginAction', { ref: action.ref, revision: state.revision })}
-        >{action.label}</button>)}
-      </div>
-    </div>}
-    {login && <p className="lw-caption">{t('loginHelp')}</p>}
-    {state?.browserReady && pageVisible && <LiveBrowser {...props} human={human && !busy && connection === 'connected'} keyboard={login} fit={!login} />}
+    {login && state.operation !== 'native-browser' && <QuickLogin state={state} t={t} disabled={connection !== 'connected' || busy}
+      pendingRef={pendingLoginRef} onSelect={ref => void perform('loginAction', { ref })} />}
+    {human && state.operation === 'native-browser' && <p className="lw-caption">{t('nativeHelp')}</p>}
+    {login && state.operation !== 'native-browser' && !pendingLoginRef && <p className="lw-caption">{t('loginHelp')}</p>}
+    {state?.browserReady && pageVisible && <LiveBrowser {...props} human={human && !busy && connection === 'connected'} keyboard={login} fit={!login && state.operation !== 'native-browser'} />}
     {smartVisible && presentation && <GenuiPresentation snapshot={presentation} store={store} t={t} live={!human} compact openBrowser={openBrowser} />}
     {state && (selected || !state.selected && details && !!state.executionModes.length) && <div className="lw-selection">
       <div><small>{t(selected ? 'currentSelection' : 'details')}</small>
@@ -194,16 +187,20 @@ export function AgentPanel(props: Props & { openBrowser: () => void }) {
 }
 
 export function BrowserOverlay(props: Props & { requests: EventTarget; openPanel?: () => void }) {
-  const { sessionId, remote, t, requests } = props, { state, connection, retry } = useWorkspace(props)
+  const { sessionId, t, requests } = props, { state, connection, store, busy = false } = useWorkspace(props)
   const dialog = useRef<HTMLDialogElement>(null), seen = useRef(false), [opened, setOpened] = useState(false)
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false), transferring = useRef(false)
+  const [error, setError] = useState('')
   useEffect(() => {
     const show = (event: Event) => { if ((event as CustomEvent<string>).detail === sessionId) setOpened(true) }
     requests.addEventListener('open', show); return () => requests.removeEventListener('open', show)
   }, [requests, sessionId])
   const login = state?.phase === 'human' && state.humanReason === 'login'
   const hasQuickLogin = login && !!state?.loginHandoff?.actions.length && !state.loginHandoff.hasPassword
-  useEffect(() => { if (login && !hasQuickLogin && !seen.current) setOpened(true); seen.current = login }, [login, hasQuickLogin])
+  const native = state?.operation === 'native-browser'
+  useEffect(() => {
+    if (login && !native && !hasQuickLogin && !seen.current) setOpened(true)
+    seen.current = login
+  }, [login, native, hasQuickLogin])
   useEffect(() => { if (opened && dialog.current && !dialog.current.open) dialog.current.showModal(); if (!opened) dialog.current?.close() }, [opened])
   const human = state?.phase === 'human'
   const attention = state?.review?.id ?? state?.question?.id
@@ -212,15 +209,19 @@ export function BrowserOverlay(props: Props & { requests: EventTarget; openPanel
     setOpened(false)
     props.openPanel?.()
   }, [attention])
-  const transfer = async () => {
-    if (!state || transferring.current) return
-    transferring.current = true; setBusy(true); setError('')
-    try { await remote.call(human ? 'resume' : 'takeover', { sessionId, revision: state.revision }); retry(); if (human) setOpened(false) }
-    catch (e) { setError(errorHint(e instanceof Error ? e.message : undefined, t)) }
-    finally { transferring.current = false; setBusy(false) }
+  const transfer = async (native = false) => {
+    if (!state || busy) return
+    setError('')
+    try {
+      await store.perform(native ? 'focusBrowser' : human ? 'resume' : 'takeover', { generation: state.generation, revision: state.revision })
+      if (human || native) setOpened(false)
+    } catch (e) { setError(errorHint(e instanceof Error ? e.message : undefined, t)) }
   }
   return <dialog ref={dialog} className="lw-browser-dialog" onCancel={() => setOpened(false)} onClose={() => setOpened(false)} aria-label={t('live')}>
-    <header><div><strong>{t(human ? (login ? 'login' : 'human') : 'watch')}</strong><p>{t(human ? 'humanHelp' : 'watchHelp')}</p></div><div><button disabled={busy || connection !== 'connected' || !state?.browserReady || !!state.review} onClick={() => { void transfer() }}>{t(human ? 'resume' : 'takeover')}</button><button onClick={() => setOpened(false)}>{t('close')}</button></div></header>
+    <header><div><strong>{t(human ? (login ? 'login' : 'human') : 'watch')}</strong><p>{t(human ? 'humanHelp' : 'watchHelp')}</p></div><div>
+      {state?.nativeAvailable && !state.agentRunning && !state.review && (human || state.phase === 'ready') &&
+        <button disabled={busy || connection !== 'connected'} title={t('nativeHelp')} onClick={() => void transfer(true)}>{t('focusBrowser')}</button>}
+      <button disabled={busy || connection !== 'connected' || !state?.browserReady || !!state.review} onClick={() => { void transfer() }}>{t(human ? 'resume' : 'takeover')}</button><button onClick={() => setOpened(false)}>{t('close')}</button></div></header>
     {error && <p role="alert">{error}</p>}{connection === 'disconnected' && <p role="alert">{t('disconnected')}</p>}{state?.blockedOrigin && <p role="alert">{t('blocked')} {state.blockedOrigin}</p>}
     {opened && state?.browserReady && <LiveBrowser {...props} human={human && !busy && connection === 'connected'} keyboard={login} />}
     <footer>{t(human && login ? 'loginInputNotice' : 'readOnlyNotice')}</footer>

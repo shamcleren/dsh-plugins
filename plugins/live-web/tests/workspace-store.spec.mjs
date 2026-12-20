@@ -24,6 +24,23 @@ it('shows disconnection, preserves evidence, and recovers on an explicit reconne
   expect(store.getSnapshot()).toEqual({ state: state(2), connection: 'connected' })
   stop()
 })
+it('shares pending sign-in, ignores repeat clicks and refreshes a rejected handoff without resubmitting', async () => {
+  vi.useFakeTimers()
+  const delivery = Promise.withResolvers()
+  const remote = { state: vi.fn().mockResolvedValueOnce(state()).mockResolvedValue(state(2)), call: vi.fn(() => delivery.promise) }
+  const store = createWorkspaceStore(remote, 'one'), stop = store.subscribe(() => {})
+  try {
+    await vi.advanceTimersByTimeAsync(0)
+    const first = store.perform('loginAction', { ref: 'button' })
+    expect(store.getSnapshot()).toMatchObject({ busy: true, pendingLoginRef: 'button' })
+    await store.perform('loginAction', { ref: 'button' })
+    delivery.reject(new Error('stale-handoff'))
+    await expect(first).rejects.toThrow('stale-handoff')
+    expect(store.getSnapshot()).toMatchObject({ state: state(2), busy: false })
+    expect(store.getSnapshot().pendingLoginRef).toBeUndefined()
+    expect(remote.call).toHaveBeenCalledOnce()
+  } finally { stop() }
+})
 it('ignores a late response after unsubscribe or retry, without scheduling orphan polls', async () => {
   vi.useFakeTimers(); let resolve
   const remote = { state: vi.fn().mockImplementationOnce(() => new Promise(done => { resolve = done })).mockResolvedValue(state(2)) }

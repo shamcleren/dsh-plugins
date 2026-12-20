@@ -5,8 +5,9 @@ import type { AgentTranslate } from '../agent-locales.js'
 import { errorHint } from './agent-errors.js'
 import { questionSpec } from './AgentPanel.js'
 import { ApprovalCard } from './ApprovalCard.js'
+import { QuickLogin } from './QuickLogin.js'
 import { Icon } from './Icon.js'
-import { workspaceStore } from './workspace-store.js'
+import { workspaceStatus, workspaceStore } from './workspace-store.js'
 
 type DockProps = {
   sessionId: string
@@ -29,7 +30,8 @@ function hostLabel(url?: string, fallback = ''): string {
  */
 export function SessionWebDock({ sessionId, remote, t, openPanel, openBrowser }: DockProps) {
   const store = workspaceStore(remote, sessionId)
-  const { state, connection, busy = false } = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const workspace = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const { state, connection, busy = false, pendingLoginRef } = workspace
   const [error, setError] = useState('')
   const perform = async (method: string, extra: Record<string, unknown>) => {
     setError('')
@@ -39,13 +41,14 @@ export function SessionWebDock({ sessionId, remote, t, openPanel, openBrowser }:
 
   if (!state) return null
   const human = state.phase === 'human'
+  const native = human && state.operation === 'native-browser'
   const login = human && state.humanReason === 'login'
   const hasReview = !!state.review
   const hasQuestion = !!state.question
   const active = state.browserReady || human || hasReview || hasQuestion || state.phase === 'working' || state.phase === 'queued'
   if (!active) return null
 
-  const status = connection === 'disconnected' ? 'offline' : state.phase === 'ready' && state.agentRunning ? 'thinking' : state.phase
+  const status = workspaceStatus(workspace)
   const host = hostLabel(state.currentUrl ?? state.observation?.url, state.siteName || t('title'))
   const headline = state.observation?.title || state.siteName || host
 
@@ -57,11 +60,16 @@ export function SessionWebDock({ sessionId, remote, t, openPanel, openBrowser }:
         {headline !== host && <span className="lw-host-pill">{host}</span>}
       </div>
       <div className="lw-dock-actions">
+        {state.nativeAvailable && !state.agentRunning && !hasReview && (human || state.phase === 'ready') &&
+          <button type="button" disabled={busy || connection !== 'connected'} title={t('nativeHelp')}
+            onClick={() => void perform('focusBrowser', { generation: state.generation, revision: state.revision })}>
+            <Icon name="external" size={14} />{t('focusBrowser')}
+          </button>}
         {human && <>
-          <button type="button" className="lw-approve" disabled={connection !== 'connected' || busy} onClick={openBrowser}>
+          {!native && <button type="button" className="lw-approve" disabled={connection !== 'connected' || busy} onClick={openBrowser}>
             <Icon name="globe" size={14} />{login ? t('dockLoginAction') : t('browser')}
-          </button>
-          <button type="button" disabled={connection !== 'connected' || busy || hasReview}
+          </button>}
+          <button type="button" className={native ? 'lw-approve' : ''} disabled={connection !== 'connected' || busy || hasReview}
             onClick={() => void perform('resume', { revision: state.revision })}>
             {t('resume')}
           </button>
@@ -74,22 +82,10 @@ export function SessionWebDock({ sessionId, remote, t, openPanel, openBrowser }:
         </button>
       </div>
     </div>
-    {login && state.loginHandoff && state.loginHandoff.actions.length > 0 && <div className="lw-login-card" role="region" aria-label={t('quickLoginTitle')}>
-      <div className="lw-login-head">
-        <strong>{state.loginHandoff.title || t('quickLoginTitle')}</strong>
-        <span className="lw-caption">{t('quickLoginHelp')}</span>
-      </div>
-      <div className="lw-login-actions">
-        {state.loginHandoff.actions.map(action => <button
-          key={action.ref}
-          type="button"
-          className={action.primary ? 'lw-approve' : ''}
-          disabled={connection !== 'connected' || busy}
-          onClick={() => void perform('loginAction', { ref: action.ref, revision: state.revision })}
-        >{action.label}</button>)}
-      </div>
-    </div>}
-    {login && (!state.loginHandoff || !state.loginHandoff.actions.length) && <p className="lw-caption lw-dock-note">{t('dockLoginNotice')}</p>}
+    {native && <p className="lw-caption lw-dock-note">{t('nativeHelp')}</p>}
+    {login && !native && <QuickLogin state={state} t={t} disabled={connection !== 'connected' || busy}
+      pendingRef={pendingLoginRef} onSelect={ref => void perform('loginAction', { ref })} />}
+    {login && !native && (!state.loginHandoff || !state.loginHandoff.actions.length) && <p className="lw-caption lw-dock-note">{t('dockLoginNotice')}</p>}
     {(error || state.error) && <p className="lw-agent-error" role="alert">{error || errorHint(state.error, t)}</p>}
     {state.review && <ApprovalCard key={state.review.id} review={state.review} remote={remote} sessionId={sessionId} t={t}
       disabled={busy || connection !== 'connected' || state.agentRunning || state.phase !== 'awaiting_approval'}

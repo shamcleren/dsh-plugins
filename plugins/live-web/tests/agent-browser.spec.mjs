@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readLivePackets } from '../src/client/live-stream.ts'
 import { chromium } from 'playwright'
-import { beforeAll, afterAll, expect, it } from 'vitest'
+import { beforeAll, afterAll, expect, it, vi } from 'vitest'
 import { AgentBrowser, DEFAULT_READ_LABELS } from '../src/agent-browser.ts'
 import { createSessionSite, Site } from '../src/site.ts'
 import { startFixture } from '../scripts/fixture.mjs'
@@ -10,7 +10,7 @@ import { startFixture } from '../scripts/fixture.mjs'
 let browser, context, page, fixture, adapter
 beforeAll(async () => {
   fixture = await startFixture()
-  browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) })
+  browser = await chromium.launch({ headless: true })
   context = await browser.newContext({ serviceWorkers: 'block' }); page = await context.newPage()
   adapter = new AgentBrowser({ read: async () => {}, sessionState: () => ({ page }), closePage: async () => page.close() }, 'native-fixture', Site.parse(fixture.site))
 }, 20_000)
@@ -73,6 +73,81 @@ it('detects a registered same-origin login path and does not expose the login pa
   expect(await act({ action: 'observe' })).toBeUndefined()
   adapter.site.loginPaths.pop()
 })
+
+it('rejects spent quick login references, replaced buttons, new masks and reloads at the same URL', async () => {
+  const signal = new AbortController().signal
+  adapter.site.loginPaths.push('/login')
+  adapter.site.screenshotMasks.push('.private')
+  const ref = async () => (await adapter.inspectLoginPage()).actions[0].ref
+  const stale = async id => {
+    await expect(adapter.clickLoginAction(id, signal)).rejects.toThrow('stale-handoff')
+    expect(page.url()).toBe(fixture.origin + '/login')
+  }
+  try {
+    await act({ action: 'open' })
+    await page.goto(fixture.origin + '/login')
+    const button = page.locator('button')
+    const old = await ref(), current = await ref()
+    expect(current).not.toBe(old)
+    await stale(old)
+    await button.evaluate(el => el.replaceWith(el.cloneNode(true)))
+    await stale(current)
+    const masked = await ref()
+    await button.evaluate(el => el.classList.add('private'))
+    await stale(masked)
+    await button.evaluate(el => el.classList.remove('private'))
+    const beforeReload = await ref()
+    await page.reload()
+    await stale(beforeReload)
+  } finally {
+    adapter.site.loginPaths.pop()
+    adapter.site.screenshotMasks.pop()
+  }
+})
+
+it('waits for an outstanding sign-in response beyond the initial handoff window without replaying the click', async () => {
+  await adapter.initialize()
+  const path = fixture.origin + '/confirm-login'
+  const started = Promise.withResolvers(), reply = Promise.withResolvers()
+  let requests = 0
+  const route = async request => {
+    requests++
+    started.resolve()
+    await reply.promise
+    await request.fulfill({ status: 200, body: 'ok' })
+  }
+  await page.route(path, route)
+  adapter.site.loginPaths.push('/login')
+  const refresh = adapter.refreshLoginState.bind(adapter)
+  const listeners = () => ['request', 'requestfinished', 'requestfailed'].map(name => page.listenerCount(name))
+  const before = listeners()
+  try {
+    await page.goto(fixture.origin + '/login')
+    await page.setContent(`<button onclick="fetch('/confirm-login').then(() => location.assign('/agents'))">快速登录</button>`)
+    const handoff = await adapter.inspectLoginPage()
+    // Advance only the deadline clock while a real fetch is pending. Release it after the first check.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.spyOn(adapter, 'refreshLoginState').mockImplementationOnce(async () => {
+      await started.promise
+      vi.setSystemTime(Date.now() + 4500)
+      return refresh()
+    }).mockImplementationOnce(async () => {
+      const stillSigningIn = await refresh()
+      reply.resolve()
+      return stillSigningIn
+    })
+    const result = await adapter.clickLoginAction(handoff.actions[0].ref, new AbortController().signal)
+    expect(result?.url).toBe(fixture.origin + '/agents')
+    expect(requests).toBe(1)
+    expect(listeners()).toEqual(before)
+  } finally {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    reply.resolve()
+    await page.unroute(path, route)
+    adapter.site.loginPaths.pop()
+  }
+}, 10_000)
 
 it('projects HTML and ARIA fields without turning placeholders or mode options into content', async () => {
   await page.setContent(`<main><h1>Project settings</h1><section><h2>Assistant settings</h2>
@@ -491,9 +566,15 @@ it('executes non-destructive direct UI clicks and modal close icons smoothly whi
     expect(openedLogin).toBeUndefined()
     expect(sessionAdapter.login).toBe(true)
     const handoff = await sessionAdapter.inspectLoginPage()
-    expect(handoff).toMatchObject({ hasPassword: false, title: '', actions: [{ ref: 'l0', label: '快速登录', primary: true }] })
+    expect(handoff).toMatchObject({ hasPassword: false, title: '', actions: [{ ref: expect.stringMatching(/^[\w-]{22}$/), label: '快速登录', primary: true }] })
 
-    let observed = await sessionAdapter.clickLoginAction('l0', signal)
+    // A late-loading sibling must not invalidate the original button or receive the click.
+    await sessionPage.locator('#quick').evaluate(button => {
+      const other = document.createElement('button')
+      other.textContent = '切换账号'
+      button.before(other)
+    })
+    let observed = await sessionAdapter.clickLoginAction(handoff.actions[0].ref, signal)
     expect(quickLoggedIn).toBe(true)
     expect(sessionAdapter.login).toBe(false)
     expect(observed?.title || observed?.text).toContain('研发控制台')

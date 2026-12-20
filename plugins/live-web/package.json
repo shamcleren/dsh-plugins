@@ -1,6 +1,6 @@
 {
   "name": "@shamcleren/dsh-live-web",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Open any live HTTPS website directly inside chat as an interactive data-bound UI, with in-session login takeover and per-action write approval",
   "type": "module",
   "license": "MIT",
@@ -10,6 +10,10 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
+    },
+    "./browser": {
+      "types": "./lib/browser-provider.d.ts",
+      "default": "./lib/browser-provider.js"
     },
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
@@ -54,7 +58,8 @@
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.18.5",
     "zod": "^4.4.3",
-    "@anweat/dsh-browser": "0.2.3"
+    "@anweat/dsh-browser": "0.2.3",
+    "playwright": "1.65.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.0.5",
@@ -113,7 +118,6 @@
     "react-dom": "^18.3.1",
     "tsdown": "^0.22.14",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.8",
-    "playwright": "1.65.0"
+    "vitest": "^4.1.8"
   }
 }

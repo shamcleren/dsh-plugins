@@ -30,7 +30,9 @@ pnpm --filter @shamcleren/dsh-live-web run preview
 
 带放大镜的搜索框会在提交后搜索原网站。带筛选图标的输入框只过滤已读取的表格内容，输入时即时生效。
 
-聊天窗口可见、工作区空闲且有人查看时，插件随已有的状态轮询检查网页变化，间隔约 750 毫秒。页面的 DOM 或输入事件发生变化后重新读取，数据未变时不重复传送完整工作区。站内搜索和同页只读导航可直接更新表格、绑定指标和图表，无需再次请求模型。手动点击顶栏的“刷新数据”图标可重读当前页面，网站不会重新加载。
+筛选、排序、展开、切换选项卡和滑块计算直接在前端完成。站内搜索和同页只读导航由浏览器执行，结果直接更新卡片，无需再次请求模型。点击顶栏的“刷新数据”可重读当前页面，网站不会重新加载。
+
+聊天窗口可见时，同一会话的卡片、侧栏和输入框共用一条更新连接。工作区空闲时，网页结构或输入变化会触发重读。连续变化合并处理，同一张卡片通常只传变化字段。窗口转入后台后断开连接，回到前台重新核对最新状态。连接中断或增量无法校验时，插件先取完整状态，再临时按约 750 毫秒的间隔轮询，随后尝试恢复推送。
 
 - 仅 `$bind` 绑定的数据随网页更新。模型写下的文字和历史消息保留生成时的内容。来源、路径或 URL 片段改变，或者 Agent 再次调用 `web_present` 时，原卡片退回只读快照。切换到后台、Agent 工作、等待确认和人工接管时暂停自动读取。
 - 同一张卡片里，更新数据、重排同一批记录或追加读取时保留筛选、排序、展开、滑块和选项卡。无法确认记录身份、行被替换或列结构变化时会重建表格，以免把旧行的详情展开在另一条记录上。
@@ -42,12 +44,13 @@ pnpm --filter @shamcleren/dsh-live-web run preview
 在仓库根目录运行以下命令。测试使用本地网页和隔离浏览器，模拟 DSH 服务与会话传输，无需登录业务站点或配置模型。
 
 ```sh
+pnpm --dir plugins/live-web exec playwright install chromium
 pnpm --filter @shamcleren/dsh-live-web run typecheck
 pnpm --filter @shamcleren/dsh-live-web run build
 pnpm --filter @shamcleren/dsh-live-web test
 ```
 
-设置环境变量 `DSH_LIVE_WEB_UI_ARTIFACT_DIR` 可保存界面截图。`tests/agent-ui.spec.mjs` 中的工单用例从真实卡片发起搜索，再由网页主动改动工单、重排行并切到登录界面，检查卡片状态、统计范围、接管和模型续跑次数。
+设置环境变量 `DSH_LIVE_WEB_UI_ARTIFACT_DIR` 可保存界面截图。`tests/workspace-updates.spec.mjs` 覆盖增量校验、慢连接、断线回退和后台暂停。工单用例会分别走推送和轮询两种路径，并在推送模式下检查首次读取后无需再轮询状态。快速登录用例分别从输入框上方和侧栏单击模拟登录按钮，检查会话状态更新和网页布局变化后，原网页只收到一次点击，任务只续跑一次。`tests/agent-ui.spec.mjs` 中的工单用例从真实卡片发起搜索，再由网页主动改动工单、重排行并切到登录界面，检查卡片状态、统计范围、接管和模型续跑次数。
 
 ## 安装与升级
 
@@ -59,8 +62,16 @@ git pull --ff-only
 ./dhp restart
 ```
 
-- **零手改启动**：插件随包注册 `live-web-browser`（`@anweat/dsh-browser` 默认已开启 `enabled: true`、`headless: true`、`automationMode: standard` 并自动探测本机 Chrome / Edge），安装重启后即可直接在对话里发送网址使用，无需手动编辑 `cordis.patch.yml`。如你的 profile 已单独启用过 `@anweat/dsh-browser`，可在 `cordis.patch.yml` 中将 `live-web-browser` 设为 `disabled: true` 以复用既有浏览器实例。
+- **浏览器隔离**。随包注册的 `live-web-browser` 默认启用，首次网页操作才启动 Playwright 管理的独立 Chromium。无头和有窗口模式均使用独立应用及临时用户目录。旧配置中的 `channel`、`executablePath` 不再选择系统浏览器。保留 `headless`、`storageStatePath`、`authProfiles`、代理和审批策略。请勿另行加载可启动系统浏览器的服务。
 - **从旧版 `saas-browser-workspace` 无痛迁移**：已安装旧插件的用户直接执行 `./dhp update`（或 `./dhp plugin install live-web`），事务升级会自动移除旧包、安装 `@shamcleren/dsh-live-web`，并迁移 `cordis.patch.yml` 中的旧覆盖项（`saas-browser-workspace` → `live-web`、`saas-browser-runtime` → `live-web-browser`）。旧本机站点文件 `DSH_HOME/saas-browser-workspace/sites.json` 会在首次打开时自动兼容读取，后续修改写入 `DSH_HOME/live-web/sites.json`（不删除旧文件）。
+
+### 浏览器安装与离线使用
+
+默认 `autoInstall: true`。缓存缺失时，首次操作按所选驱动下载匹配版本。macOS 默认缓存位于 `~/Library/Caches/ms-playwright`，可用 `PLAYWRIGHT_BROWSERS_PATH` 指定其他目录。应用和插件包均不内置浏览器。安装失败时请检查网络及缓存权限，随后重试。不会调用系统 Chrome 或 Edge。
+
+离线机器可在相同系统、架构及插件版本的环境下预装浏览器。使用插件所在 Web profile 的 Node 和 Playwright，在该 profile 下执行 `node node_modules/playwright/cli.js install chromium`。预装与运行需使用同一缓存路径。将 `live-web-browser` 的 `autoInstall` 设为 `false` 时只使用插件锁定的 Playwright 浏览器，缓存缺失会拒绝启动。升级后需核对浏览器版本。
+
+同一工作区复用页面及登录态。默认空闲 30 分钟后，下一次回收检查会关闭空闲工作区，并在没有其他上下文时关闭由本插件管理的浏览器。可用 `live-web.idleTimeoutMs` 调整。正在执行、人工接管及有效审批中的页面会保留。退出或重启后不自动恢复未保存的表单。macOS 上每个受管浏览器另有一个等待 Host 退出的轻量守护进程，仅用于异常断开时向该实例发送关闭命令。
 
 ### 按需收藏常用站点与策略配置
 
@@ -139,6 +150,8 @@ git pull --ff-only
 ### 安全边界说明
 
 - **`allowedOrigins` / `blockedHosts`**：允许来源必须精确包含协议、域名和端口；禁止域名及其子域名、云元数据地址（`169.254.169.254` 等）优先拒绝。远程明文 HTTP GET 导航仅在合法 HTTPS 目标存在时以本地 307 升级，不放行明文 HTTP。
+- **原网页操作**可以在内嵌页面完成。若已将 `live-web-browser` 配置为 `headless: false`，空闲或人工接管时还可选「切到浏览器」，激活当前任务的原标签页。窗口中的操作由你直接完成，处理结束后点击「交还 Agent 并继续」。默认无窗口模式保留内嵌接管，不会另开网址或复制登录信息。Agent 发起的写操作仍需逐项确认。
+- 点击**快速登录**后显示「正在登录…」。回合结束或页面插入其他控件不会让原按钮失效。登录请求尚未返回时，插件最多等待约 15 秒，不会自动补点。如果网页更换了按钮、切到下一步验证或需要扫码，请查看最新登录页并按提示操作。
 - **`loginPaths` 与密码框检测**：登录路径及出现可见密码框的页面自动进入实时弹框人工接管，不进入模型观察。
 - **`readOnlyLabels` 与破坏性拦截**：破坏性关键词（保存/发布/删除/分享/权限/上传/下载及英文对应词）始终被拒绝自动点击，即使写入 `readOnlyLabels` 也不会放行。
 - **审批与去重收据**：确认截图在会话内存中保留 5 分钟，遮挡密码框、敏感字段与 `screenshotMasks`；执行提交通过唯一 `request_id` 去重并在 `executionStateDir` 持久化收据，绝不自动重发。
@@ -176,6 +189,7 @@ DSH_LIVE_WEB_PROMPT='打开目标网站，检索相关记录并在对话里生�
 ## 验证
 
 ```sh
+pnpm --dir plugins/live-web exec playwright install chromium
 pnpm --filter @shamcleren/dsh-live-web run typecheck
 pnpm --filter @shamcleren/dsh-live-web test
 pnpm --filter @shamcleren/dsh-live-web run build

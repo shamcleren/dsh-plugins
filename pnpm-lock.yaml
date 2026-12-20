@@ -373,6 +373,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.18.5
         version: 3.18.5
+      playwright:
+        specifier: 1.65.0
+        version: 1.65.0
       zod:
         specifier: ^4.4.3
         version: 4.4.3
@@ -464,9 +467,6 @@ importers:
       lightningcss:
         specifier: ^1.30.2
         version: 1.33.0
-      playwright:
-        specifier: 1.65.0
-        version: 1.65.0
       react:
         specifier: ^18.3.1
         version: 18.3.1

@@ -71,7 +71,7 @@ export const agentStyles = `
 .lw-meta>span {display:inline-flex;align-items:center;gap:4px}
 .lw-agent-status {display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--sw-muted)}
 .lw-agent-status i {width:6px;height:6px;border-radius:50%;background:#13ac86;margin:0 3px;box-shadow:0 0 0 3px #13ac8617}
-.lw-agent-status:is(.working,.queued,.thinking) i {background:var(--sw-blue);box-shadow:0 0 0 3px var(--sw-tint)}
+.lw-agent-status:is(.working,.signingIn,.queued,.thinking) i {background:var(--sw-blue);box-shadow:0 0 0 3px var(--sw-tint)}
 .lw-agent-status:is(.awaiting_input,.awaiting_approval,.human) i {background:#ed9a26;box-shadow:0 0 0 3px #ed9a261c}
 .lw-agent-status:is(.offline,.failed) i {background:var(--sw-red);box-shadow:none}
 .lw-settings[aria-pressed=true] {background:var(--sw-tint);color:var(--sw-blue)}
@@ -373,7 +373,7 @@ export const agentStyles = `
 }
 @media (prefers-reduced-motion:no-preference) {
   .lw-agent button,.lw-records article {transition:background-color .15s,border-color .15s,color .15s}
-  .lw-agent-status:is(.working,.thinking) i {animation:lw-pulse 1.2s infinite}
+  .lw-agent-status:is(.working,.signingIn,.thinking) i {animation:lw-pulse 1.2s infinite}
   .lw-refresh[aria-busy=true] svg {animation:lw-spin 1s linear infinite}
 }
 @keyframes lw-spin {to{transform:rotate(360deg)}}

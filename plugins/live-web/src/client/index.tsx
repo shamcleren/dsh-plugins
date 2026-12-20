@@ -15,6 +15,7 @@ import { readLiveStream } from './live-stream.js'
 import { AgentPanel, BrowserOverlay } from './AgentPanel.js'
 import { ComposerWebTrigger, SessionWebDock } from './SessionDock.js'
 import { ToolCard, ToolLink, turnPresentation } from './ToolCard.js'
+import { readWorkspaceUpdates } from './workspace-updates.js'
 import { readWorkspaceState } from './workspace-store.js'
 import { agentStyles } from './agent-styles.js'
 import { importedStyles } from './styles.js'
@@ -41,6 +42,7 @@ export function apply(ctx: Context): void {
       return result.value
     },
     state: readWorkspaceState((...args) => remote.call(...args)),
+    updates: readWorkspaceUpdates,
     live: readLiveStream,
     frame: async (sessionId, signal, approvalId) => {
       const query = new URLSearchParams({ sessionId, ...(approvalId ? { approvalId } : {}) })

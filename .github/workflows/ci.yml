@@ -34,9 +34,8 @@ jobs:
       - if: runner.os == 'macOS'
         run: brew install git-crypt gnupg
       - name: Install Chromium for browser tests
-        if: runner.os == 'Linux'
         working-directory: plugins/live-web
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+        run: pnpm exec playwright install --with-deps chromium
       - run: pnpm typecheck
       - if: runner.os == 'macOS'
         run: pnpm build

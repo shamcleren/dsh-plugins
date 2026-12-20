@@ -7,6 +7,8 @@ import { build } from 'tsdown'
 import { chromium } from 'playwright'
 import { beforeAll, beforeEach, afterAll, afterEach, expect, it, vi } from 'vitest'
 import config from '../tsdown.client.config.ts'
+import { UPDATES_PATH } from '../src/workspace-protocol.ts'
+import { startFixture } from '../scripts/fixture.mjs'
 import { apply as applyWorkspace } from '../src/agent-workspace.ts'
 const transport = vi.hoisted(() => ({}))
 vi.mock('../src/web.ts', () => ({ registerRpc: (_ctx, _channel, handler) => { transport.handler = handler } }))
@@ -21,10 +23,11 @@ beforeAll(async () => {
   }], config: false, entry: { ui: 'tests/fixtures/workspace-ui.tsx' }, outDir: directory, format: 'esm', deps: { alwaysBundle: [/./] }, outputOptions: { codeSplitting: false, entryFileNames: 'ui.js' }, report: false })
   const bytes = await readFile(join(directory, 'ui.js'))
   server = createServer((req, res) => {
+    if (req.url.startsWith(UPDATES_PATH + '?') && transport.updates) return transport.updates(req, res)
     res.setHeader('content-type', req.url === '/ui.js' ? 'text/javascript' : 'text/html; charset=utf-8')
     res.end(req.url === '/ui.js' ? bytes : '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;background:#f5f7fb;color:#243047}#root{max-width:440px;min-height:100vh;margin:auto;background:#fff;border:1px solid #dce3ee}</style><div id="root"></div><script type="module" src="/ui.js"></script>')
   }).listen(0, '127.0.0.1'); await once(server, 'listening'); origin = 'http://127.0.0.1:' + server.address().port
-  browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) })
+  browser = await chromium.launch({ headless: true })
 }, 45_000)
 beforeEach(async () => { page = await browser.newPage({ viewport: { width: 400, height: 1000 } }); const errors = []; page.on('pageerror', error => errors.push(error.message)); await page.goto(origin); await page.waitForFunction(() => !!window.reviewUI, undefined, { timeout: 5000 }).catch(() => { throw new Error('UI did not mount: ' + errors.join('; ')) }); await page.getByRole('heading', { name: '服务市场 · 交互验收' }).waitFor() })
 afterEach(async () => { await page.close() })
@@ -124,11 +127,30 @@ it('uses the live page as the original view without a DOM reconstruction', async
   await page.mouse.wheel(0, 90)
   await page.waitForFunction(() => window.reviewUI.calls.some(call => call.method === 'input' && call.payload.input.kind === 'scroll'))
   const scroll = await page.evaluate(() => window.reviewUI.calls.find(call => call.method === 'input').payload)
-  expect(scroll).toMatchObject({ epoch: 2, input: { kind: 'scroll', x: expect.any(Number), y: expect.any(Number) } })
+  expect(scroll).toMatchObject({ ackOnly: true, epoch: 2, input: { kind: 'scroll', x: expect.any(Number), y: expect.any(Number) } })
   expect(scroll.input.delta).toBeGreaterThanOrEqual(90)
   await screenshot('saas-docked-original')
   await page.getByRole('button', { name: '交还 Agent 并继续', exact: true }).click()
   await frame.and(page.locator('[aria-disabled=true]')).waitFor()
+}, 15_000)
+
+it('offers native handoff only for a headed browser and resumes on explicit request', async () => {
+  await page.goto(origin + '/?dock')
+  const dock = page.locator('.lw-session-dock')
+  await dock.waitFor()
+  const focus = dock.getByRole('button', { name: '切到浏览器' })
+  expect(await focus.count()).toBe(0)
+  await patch({ nativeAvailable: true })
+  await focus.click()
+  await dock.getByText('请在浏览器窗口中操作，完成后交还 Agent。').waitFor()
+  await dock.getByText('浏览器操作中').waitFor()
+  expect(await page.getByRole('dialog').count()).toBe(0)
+  expect(await page.evaluate(() => window.reviewUI.calls.map(c => c.method))).toEqual(['focusBrowser'])
+  expect(await dock.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await screenshot('native-handoff')
+  await dock.getByRole('button', { name: '交还 Agent 并继续' }).click()
+  await dock.getByText('请在浏览器窗口中操作，完成后交还 Agent。').waitFor({ state: 'hidden' })
+  expect(await page.evaluate(() => window.reviewUI.calls.map(c => c.method))).toEqual(['focusBrowser', 'resume'])
 }, 15_000)
 
 it('keeps the login popup and forwards composed text from its keyboard field', async () => {
@@ -552,16 +574,93 @@ it('blends into the session composer via SessionWebDock (hidden when idle, inlin
   await quickBtn.click()
   await page.waitForFunction(() => window.reviewUI.calls.some(c => c.method === 'loginAction'))
   expect(await page.evaluate(() => window.reviewUI.calls.find(c => c.method === 'loginAction').payload)).toMatchObject({ ref: 'l0' })
+  await patch({ operation: 'login-verification' })
+  await dock.getByText(/网站还未完成登录/).waitFor()
+  expect(await page.evaluate(() => window.reviewUI.calls.filter(c => c.method === 'loginAction').length)).toBe(1)
 }, 15_000)
 
-// The business page and the chat run in separate Chromium contexts. Only DSH
-// registration and transport are supplied by the harness, not the browser model.
-it('refreshes a real ticket page in the same chat card, with scoped search, data coverage and local state', async () => {
-  const disposers = [], tools = new Map(), calls = []
+// The site and chat run in separate Chromium contexts. The harness supplies DSH registration and transport.
+async function connectWorkspace(sitePage, disposers) {
+  const tools = new Map(), listeners = new Map(), prompt = vi.fn()
+  const sessionId = 'ui-review', signal = new AbortController().signal
+  vi.stubEnv('DSH_HOME', directory)
+  for (const key of ['DSH_LIVE_WEB_SITE_CONFIG','DSH_LIVE_WEB_SITES_CONFIG','DSH_SAAS_SITE_CONFIG','DSH_SAAS_SITES_CONFIG']) vi.stubEnv(key, '')
+  await applyWorkspace({
+    get: () => ({ read: async () => {}, sessionState: () => ({ page: sitePage }), closePage: async () => sitePage.close() }),
+    on: (name, listener) => listeners.set(name, listener), agents: { get: () => undefined }, sessionController: { prompt },
+    effect: fn => disposers.push(fn()), tools: { register: tool => tools.set(tool.name, tool) },
+    connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) },
+    webServer: { register: route => {
+      if (route.path === UPDATES_PATH) transport.updates = route.handler
+      return () => { if (route.path === UPDATES_PATH) delete transport.updates }
+    } }, systemPrompt: { section: () => {} },
+  }, {})
+  const execute = (tool, args) => tools.get(tool).execute(args, { agent: { session: { id: sessionId } }, signal, concludeTurn() {} })
+  const rpc = (method, payload) => transport.handler(method, payload, signal)
+  return { execute, rpc, prompt, listeners, sessionId }
+}
+
+it.each(['dock', 'panel'])('delivers one quick login click and one continuation from the %s despite a late status update and page reflow', async surface => {
+  const fixture = await startFixture(), disposers = [], calls = []
   const ctx = await browser.newContext({ serviceWorkers: 'block' })
   const sitePage = await ctx.newPage()
-  const signal = new AbortController().signal
-  const sessionId = 'ui-review', prompt = vi.fn()
+  const dispatch = Promise.withResolvers()
+  try {
+    const { execute, rpc, prompt, listeners, sessionId } = await connectWorkspace(sitePage, disposers)
+    const opened = await execute('web_browse', { action: 'open', url: fixture.origin + '/login' })
+    expect(JSON.parse(opened.result)).toMatchObject({ phase: 'human', humanReason: 'login' })
+    await page.exposeFunction('callWorkspace', async (method, payload) => {
+      if (method === 'loginAction') {
+        calls.push(payload)
+        listeners.get('agent/status')({ agent: { id: sessionId }, status: 'idle' })
+        await dispatch.promise
+      }
+      const result = await rpc(method, payload)
+      if (!result.ok) throw new Error(result.error.code)
+      return result.value
+    })
+    await page.addInitScript(() => { window.liveTest = { call: window.callWorkspace } })
+    await page.goto(origin + '/?' + surface)
+    page.setDefaultTimeout(6000)
+    const button = page.getByRole('button', { name: '完成模拟登录', exact: true })
+    await button.waitFor()
+    await sitePage.locator('button').evaluate(el => {
+      const other = document.createElement('button')
+      other.type = 'button'
+      other.textContent = '切换账号'
+      el.before(other)
+      document.addEventListener('click', e => {
+        sessionStorage.clicks = (sessionStorage.clicks || '') + e.target.textContent
+      })
+    })
+    await button.click()
+    const pending = page.getByRole('button', { name: '正在登录…' })
+    await pending.waitFor()
+    expect(await pending.isDisabled()).toBe(true)
+    expect(await page.getByRole('status').filter({ hasText: '正在登录' }).count()).toBe(1)
+    await screenshot('quick-login-' + surface)
+    dispatch.resolve()
+    await page.getByRole('status').filter({ hasText: '已提交' }).waitFor()
+    expect(calls).toHaveLength(1)
+    expect(await sitePage.evaluate(() => sessionStorage.clicks)).toBe('完成模拟登录')
+    expect(prompt).toHaveBeenCalledOnce()
+    expect((await rpc('state', { sessionId })).value).toMatchObject({ phase: 'queued', observation: { url: fixture.origin + '/agents' } })
+    expect((await rpc('loginAction', calls[0])).error.code).toBe('stale-handoff')
+    expect(await button.count()).toBe(0)
+  } finally {
+    dispatch.resolve()
+    await page.close()
+    for (const dispose of disposers.reverse()) await dispose?.()
+    await ctx.close()
+    await fixture.close()
+    vi.unstubAllEnvs()
+  }
+}, 20_000)
+
+it.each(['poll', 'updates'])('refreshes a real ticket page in the same chat card, with scoped search, data coverage and local state via %s', async channel => {
+  const disposers = [], calls = []
+  const ctx = await browser.newContext({ serviceWorkers: 'block' })
+  const sitePage = await ctx.newPage()
   const app = createServer((_req, res) => {
     res.setHeader('content-type', 'text/html;charset=utf-8')
     res.end(`<!doctype html><title>值班工单</title><main><h1>值班工单</h1>
@@ -578,16 +677,8 @@ it('refreshes a real ticket page in the same chat card, with scoped search, data
       </script></main>`)
   }).listen(0, '127.0.0.1')
   await once(app, 'listening')
-  vi.stubEnv('DSH_HOME', directory)
-  for (const key of ['DSH_LIVE_WEB_SITE_CONFIG','DSH_LIVE_WEB_SITES_CONFIG','DSH_SAAS_SITE_CONFIG','DSH_SAAS_SITES_CONFIG']) vi.stubEnv(key, '')
   try {
-    await applyWorkspace({
-      get: () => ({ read: async () => {}, sessionState: () => ({ page: sitePage }), closePage: async () => sitePage.close() }),
-      on: () => {}, agents: { get: () => undefined }, sessionController: { prompt },
-      effect: fn => disposers.push(fn()), tools: { register: tool => tools.set(tool.name, tool) },
-      webServer: { register: () => () => {} }, systemPrompt: { section: () => {} },
-    }, {})
-    const execute = (tool, args) => tools.get(tool).execute(args, { agent: { session: { id: sessionId } }, signal, concludeTurn() {} })
+    const { execute, rpc, prompt, sessionId } = await connectWorkspace(sitePage, disposers)
     const initial = await execute('web_browse', { action: 'open', url: 'http://127.0.0.1:' + app.address().port + '/' })
     expect(JSON.parse(initial.result).observation.records).toHaveLength(3)
     const { result } = await execute('web_present', { title: '工单分诊台', spec: { items: [
@@ -599,7 +690,6 @@ it('refreshes a real ticket page in the same chat card, with scoped search, data
       { $bind: 'page_actions' },
     ] } })
     const original = JSON.parse(result).presentation
-    const rpc = (method, payload) => transport.handler(method, payload, signal)
     await page.exposeFunction('callWorkspace', async (method, payload) => {
       const result = await rpc(method, payload)
       calls.push([method, payload, result.ok && result.value === null])
@@ -610,7 +700,9 @@ it('refreshes a real ticket page in the same chat card, with scoped search, data
       window.liveTest = { result, call: window.callWorkspace }
     }, result)
     await page.setViewportSize({ width: 860, height: 1060 })
-    await page.goto(origin + '/?live')
+    const streams = []
+    page.on('response', response => { if (response.url().includes(UPDATES_PATH)) streams.push(response.status()) })
+    await page.goto(origin + '/?live&' + channel)
     await page.addStyleTag({ content: '#root{max-width:780px}' })
     page.setDefaultTimeout(5500)
     const chat = page.locator('.lw-chat[data-snapshot=live]')
@@ -690,7 +782,13 @@ it('refreshes a real ticket page in the same chat card, with scoped search, data
     await page.waitForFunction(() => !document.querySelector('.lw-chat[aria-busy=true]'))
     await chat.getByRole('button', { name: '刷新数据' }).click()
     await page.waitForFunction(() => !document.querySelector('.lw-chat[aria-busy=true]'))
-    expect(calls.some(([method,, unchanged]) => method === 'state' && unchanged)).toBe(true)
+    if (channel === 'updates') {
+      expect(streams).toEqual([200])
+      expect(calls.filter(([method]) => method === 'state')).toHaveLength(1)
+    } else {
+      // Action responses now carry the new state directly. Wait for the next actual fallback poll.
+      await expect.poll(() => calls.some(([method,, unchanged]) => method === 'state' && unchanged), { timeout: 3000 }).toBe(true)
+    }
     await sitePage.evaluate(() => {
       document.querySelector('tbody').insertAdjacentHTML('beforeend', Array.from({ length: 150 }, (_, i) =>
         '<tr><td>工单-' + (52 + i) + '</td><td>待处理</td><td>P2</td></tr>').join(''))
@@ -712,6 +810,7 @@ it('refreshes a real ticket page in the same chat card, with scoped search, data
     expect(await page.getByRole('button', { name: '刷新数据' }).count()).toBe(0)
     expect((await rpc('searchSite', { sessionId })).error.code).toBe('workspace-busy')
     expect(JSON.stringify(await state())).not.toContain('fixture-secret')
+    if (channel === 'updates') expect(calls.filter(([method]) => method === 'state')).toHaveLength(1)
   } finally {
     await page.close()
     for (const dispose of disposers.reverse()) await dispose?.()

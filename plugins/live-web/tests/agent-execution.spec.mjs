@@ -28,7 +28,7 @@ const site = () => Site.parse({ name: 'Fixture', url: origin + '/debug', allowed
 beforeAll(async () => {
   server = createServer(handler).listen(0, '127.0.0.1'); await once(server, 'listening'); origin = 'http://127.0.0.1:' + server.address().port
   application = createServer(handler).listen(0, '127.0.0.1'); await once(application, 'listening'); appOrigin = 'http://127.0.0.1:' + application.address().port
-  browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) })
+  browser = await chromium.launch({ headless: true })
 }, 20_000)
 beforeEach(async () => {
   posts = 0; saves = 0; unexpectedPages = 0; mode = 'enabled'

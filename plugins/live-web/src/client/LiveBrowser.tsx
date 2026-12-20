@@ -135,7 +135,7 @@ export function LiveBrowser({ sessionId, remote, t, human, keyboard = false, fit
         const next = queue.current.shift()!
         if (next.epoch !== surface.current?.epoch) continue
         try {
-          await remote.call('input', { sessionId, epoch: next.epoch, input: next.input })
+          await remote.call('input', { sessionId, epoch: next.epoch, input: next.input, ackOnly: true })
           setError('')
         } catch (cause) {
           queue.current = []
@@ -154,6 +154,8 @@ export function LiveBrowser({ sessionId, remote, t, human, keyboard = false, fit
         deltaX: clamp((last.input.deltaX ?? 0) + (input.deltaX ?? 0), -1200, 1200),
       }
     } else if (queue.current.length < 40) queue.current.push({ input, epoch: current.epoch })
+    // Dispatch discrete input immediately. Batch only continuous wheel movement.
+    if (input.kind !== 'scroll') { void flush(); return }
     if (!raf.current) raf.current = requestAnimationFrame(() => { raf.current = 0; void flush() })
   }
   function point(clientX: number, clientY: number, element: HTMLCanvasElement) {

@@ -5,6 +5,7 @@ import { AgentPanel, BrowserOverlay } from '../../src/client/AgentPanel.js'
 import { ComposerWebTrigger, SessionWebDock } from '../../src/client/SessionDock.js'
 import { agentStyles } from '../../src/client/agent-styles.js'
 import { importedStyles } from '../../src/client/styles.js'
+import { readWorkspaceUpdates } from '../../src/client/workspace-updates.js'
 import { readWorkspaceState } from '../../src/client/workspace-store.js'
 import { ToolCard } from '../../src/client/ToolCard.js'
 import { agentZh, agentEn, type AgentTranslate } from '../../src/agent-locales.js'
@@ -108,6 +109,10 @@ const remote: AgentRemote = {
     if (method === 'view') patch({ view: input.view })
     if (method === 'answer') { patch({ phase: 'queued', question: undefined }); return }
     if (method === 'select') patch({ selected: value.listing!.records.find(row => row.id === input.recordId), selectedId: input.recordId, phase: 'queued' })
+    if (method === 'focusBrowser') {
+      patch({ phase: 'human', humanReason: 'requested', operation: 'native-browser' })
+      return structuredClone(value)
+    }
     if (method === 'takeover') patch({ phase: 'human', humanReason: 'requested', view: 'details' })
     if (method === 'resizeBrowser' && (width !== input.width || height !== input.height)) {
       width = input.width; height = input.height; epoch++
@@ -231,16 +236,17 @@ const openSpecSnapshot = buildPresentationSnapshot({
     ],
   },
 })
-const liveTest = (window as Window & { liveTest?: { result: string; call: AgentRemote['call'] } }).liveTest
+const liveTest = (window as Window & { liveTest?: { result?: string; call: AgentRemote['call'] } }).liveTest
 if (liveTest) {
   remote.call = (method, payload) => liveTest.call(method, payload)
   remote.state = readWorkspaceState(remote.call)
+  if (query.has('updates')) remote.updates = readWorkspaceUpdates
 }
 const snapshotToolResult = JSON.stringify({ ...value, presentation: dashboardSnapshot })
 const detailsToolResult = JSON.stringify({ ...value, presentation: detailsSnapshot })
 const openSpecToolResult = JSON.stringify({ ...value, presentation: openSpecSnapshot })
 createRoot(document.getElementById('root')!).render(<>
-  {liveTest && <ToolCard {...props} result={liveTest.result} openPanel={openPanel} openBrowser={openBrowser} />}
+  {liveTest?.result && <ToolCard {...props} result={liveTest.result} openPanel={openPanel} openBrowser={openBrowser} />}
   {query.has('chat') && <ToolCard {...props} result={toolResult} openPanel={openPanel} openBrowser={openBrowser} />}
   {query.has('snapshot') && <ToolCard {...props} result={snapshotToolResult} openPanel={openPanel} openBrowser={openBrowser} />}
   {query.has('details-snap') && <ToolCard {...props} result={detailsToolResult} openPanel={openPanel} openBrowser={openBrowser} />}
@@ -249,6 +255,6 @@ createRoot(document.getElementById('root')!).render(<>
     <SessionWebDock {...props} openPanel={openPanel} openBrowser={openBrowser} />
     <ComposerWebTrigger {...props} openPanel={openPanel} />
   </>}
-  {!liveTest && !query.has('dock') && <AgentPanel {...props} openBrowser={openBrowser} />}
+  {!liveTest?.result && !query.has('dock') && <AgentPanel {...props} openBrowser={openBrowser} />}
   <BrowserOverlay {...props} requests={requests} openPanel={openPanel} />
 </>)

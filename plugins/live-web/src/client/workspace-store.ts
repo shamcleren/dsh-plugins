@@ -16,6 +16,17 @@ export interface WorkspaceSnapshot {
   connection: 'connecting' | 'connected' | 'disconnected'
   filters?: RecordFilters
   busy?: boolean
+  pendingLoginRef?: string | undefined
+}
+
+export function workspaceStatus({ state, connection, pendingLoginRef }: WorkspaceSnapshot) {
+  if (connection === 'disconnected') return 'offline'
+  if (!state) return 'loading'
+  if (state.phase === 'human' && pendingLoginRef) return 'signingIn'
+  if (state.phase === 'human' && state.operation === 'native-browser') return 'inBrowser'
+  if (state.phase === 'working' && state.operation === 'login-action') return 'signingIn'
+  if (state.phase === 'ready' && state.agentRunning) return 'thinking'
+  return state.phase
 }
 
 export function currentListing(state?: AgentState) {
@@ -29,34 +40,58 @@ export function createWorkspaceStore(remote: AgentRemote, sessionId: string, int
   function publish(next: WorkspaceSnapshot) {
     snapshot = next; listeners.forEach(listener => listener())
   }
-  async function poll(abort: AbortController): Promise<void> {
-    try {
-      const next = await remote.state(sessionId, abort.signal, snapshot.state)
-      if (abort.signal.aborted) return
-      const state = latestAgentState(snapshot.state, next)
-      if (state !== snapshot.state || snapshot.connection !== 'connected') {
-        const update = { ...snapshot, state, connection: 'connected' as const }
-        const previous = snapshot.state
-        const before = currentListing(previous), after = currentListing(state)
-        if (state.generation !== previous?.generation || state.siteId !== previous?.siteId) delete update.filters
-        else if (after?.id !== before?.id && update.filters) {
-          if (!after || !before || !state.presentation || state.presentation.id !== previous?.presentation?.id ||
-              after.id !== state.presentation.observationId || before.id !== previous.presentation.observationId) {
-            delete update.filters
-          } else {
-            const compare = update.filters.compare.filter(id => {
-              const old = before.records.find(row => row.id === id)
-              return old && after.records.some(row => row.id === id && row.name === old.name && row.href === old.href)
-            })
-            update.filters = { ...update.filters, compare }
-          }
+  let nextStream = 0
+  const hidden = () => typeof document !== 'undefined' && document.hidden
+  function accept(next: AgentState) {
+    const state = latestAgentState(snapshot.state, next)
+    if (state !== snapshot.state || snapshot.connection !== 'connected') {
+      const update = { ...snapshot, state, connection: 'connected' as const }
+      const previous = snapshot.state
+      const before = currentListing(previous), after = currentListing(state)
+      if (state.generation !== previous?.generation || state.siteId !== previous?.siteId) delete update.filters
+      else if (after?.id !== before?.id && update.filters) {
+        if (!after || !before || !state.presentation || state.presentation.id !== previous?.presentation?.id ||
+            after.id !== state.presentation.observationId || before.id !== previous.presentation.observationId) {
+          delete update.filters
+        } else {
+          const compare = update.filters.compare.filter(id => {
+            const old = before.records.find(row => row.id === id)
+            return old && after.records.some(row => row.id === id && row.name === old.name && row.href === old.href)
+          })
+          update.filters = { ...update.filters, compare }
         }
-        publish(update)
+      }
+      publish(update)
+    }
+  }
+  async function watch(abort: AbortController, base: AgentState) {
+    try {
+      await remote.updates!(base, abort.signal, next => {
+        if (!abort.signal.aborted && snapshot.state?.generation === base.generation) accept(next)
+      })
+    } catch { /* Reconcile over RPC before reconnecting, including after a bad delta. */ }
+    if (abort.signal.aborted) return
+    nextStream = Date.now() + 5000
+    await poll(abort, true)
+  }
+  async function poll(abort: AbortController, full = false): Promise<void> {
+    try {
+      const next = await remote.state(sessionId, abort.signal, full ? undefined : snapshot.state)
+      if (abort.signal.aborted) return
+      accept(next)
+      const state = snapshot.state
+      if (remote.updates && state?.generation && state.browserReady && !hidden() && Date.now() >= nextStream) {
+        void watch(abort, state)
+        return
       }
     } catch {
       if (!abort.signal.aborted && snapshot.connection !== 'disconnected') publish({ ...snapshot, connection: 'disconnected' })
     }
-    if (!abort.signal.aborted) timer = setTimeout(() => { void poll(abort) }, interval)
+    if (!abort.signal.aborted && !hidden()) timer = setTimeout(() => { void poll(abort) }, interval)
+  }
+  function visibilityChanged() {
+    stop()
+    if (!hidden() && listeners.size) { nextStream = 0; void start() }
   }
   function start() { active = new AbortController(); return poll(active) }
   function stop() { active?.abort(); active = undefined; clearTimeout(timer) }
@@ -65,8 +100,17 @@ export function createWorkspaceStore(remote: AgentRemote, sessionId: string, int
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener)
-      if (listeners.size === 1) start()
-      return () => { listeners.delete(listener); if (!listeners.size) stop() }
+      if (listeners.size === 1) {
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', visibilityChanged)
+        if (!hidden()) void start()
+      }
+      return () => {
+        listeners.delete(listener)
+        if (!listeners.size) {
+          stop()
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', visibilityChanged)
+        }
+      }
     },
     retry,
     setFilters(observationId: string, filters: RecordFilters) {
@@ -75,12 +119,20 @@ export function createWorkspaceStore(remote: AgentRemote, sessionId: string, int
     // A result can be visible in the conversation and sidebar at the same time.
     async perform(method: string, extra: Record<string, unknown>) {
       if (snapshot.busy || snapshot.connection !== 'connected') return
-      publish({ ...snapshot, busy: true })
+      const pendingLoginRef = method === 'loginAction' && typeof extra.ref === 'string' ? extra.ref : undefined
+      publish({ ...snapshot, busy: true, pendingLoginRef })
       try {
-        await remote.call(method, { sessionId, ...extra })
-        await retry()
+        const result = AgentState.safeParse(await remote.call(method, { sessionId, ...extra }))
+        if (result.success && result.data.sessionId === sessionId && result.data.generation === snapshot.state?.generation &&
+          result.data.browserReady === snapshot.state?.browserReady) {
+          accept(result.data)
+        } else await retry()
+      } catch (error) {
+        // Retire a rejected button immediately without resending the action.
+        if (pendingLoginRef) await retry()
+        throw error
       } finally {
-        publish({ ...snapshot, busy: false })
+        publish({ ...snapshot, busy: false, pendingLoginRef: undefined })
       }
     },
   }

@@ -1,11 +1,13 @@
 import { createPageTracker, observePage } from './page-observation.js'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { ElementHandle, JSHandle, Page, Frame, BrowserContext, CDPSession, Request } from 'playwright'
 import type { BrowserService } from '@anweat/dsh-browser'
+import { openSession, releaseIdleBrowser } from './browser-provider.js'
 import type { Site } from './site.js'
 import { allowsApproval, createRequestPolicy, createSessionRequestPolicy, navigationUrl } from './site.js'
 import { BrowserArgs, RECORD_BATCH, MAX_RECORDS, isHighRiskControlLabel, type LoginHandoff, type PageObservation, type HumanInput } from './agent-contract.js'
-import { BrowserStream } from './browser-stream.js'
+import { BrowserStream, fitContents } from './browser-stream.js'
 import { INITIAL_VIEWPORT } from './live-protocol.js'
 import { Approvals } from './approval.js'
 import { Executions, executionRule, normalizeLabel, forbiddenLabel } from './agent-execution.js'
@@ -19,7 +21,10 @@ type PageTracker = JSHandle<ReturnType<typeof createPageTracker>>
 type RawSnapshot = ReturnType<typeof observePage>
 type LocatedControl = RawSnapshot['controls'][number] & { frame: Frame }
 type CombinedSnapshot = Omit<RawSnapshot, 'controls'> & { controls: LocatedControl[] }
-type LocatedLoginAction = { ref: string; selector: string; label: string; primary?: boolean; frame: Frame }
+type LoginControls = {
+  summary: Omit<LoginHandoff, 'actions'> & { items: { label: string; primary: boolean }[] }
+  resolve(index: number): Element | null
+}
 
 /** Adds bounded site navigation and explicitly registered chat actions to the public browser service. */
 export class AgentBrowser {
@@ -35,16 +40,19 @@ export class AgentBrowser {
   readonly approvals = new Approvals()
   readonly executions: Executions
   private trackers = new Map<Frame, PageTracker>()
+  private waiting = new Map<PageTracker, Promise<void>>()
+  onPageChange?: () => void
   private controlSerial = 0
   private recordSerial = 0
   private recordLimit = RECORD_BATCH
   private recordKeys = new Map<string, string>()
   private controls = new Map<string, LocatedControl>()
-  private loginControls = new Map<string, LocatedLoginAction>()
+  private loginControls?: JSHandle<LoginControls>
   loginHandoff?: LoginHandoff
   private observation?: PageObservation
   private stopped = false
   private loginFormVisible = false
+  private headed = false
   readonly sessionMode: boolean
   readonly entryUrl: string
   blockedOrigin?: string
@@ -59,6 +67,14 @@ export class AgentBrowser {
     this.entryUrl = options?.entryUrl ?? site.url
     this.executions = new Executions(journalPath ? { path: journalPath, sessionId, siteUrl: site.url } : undefined)
   }
+  get nativeAvailable(): boolean { return this.headed && this.ready && !this.stopped }
+
+  async focusBrowser(): Promise<void> {
+    if (!this.nativeAvailable || this.approvals.review) throw new Error('browser-not-ready')
+    this.live.invalidate()
+    await this.page!.bringToFront()
+  }
+
   get ready(): boolean { return !!this.page && !this.page.isClosed() }
   get url(): string { return this.page?.url() ?? '' }
   private get browserSessionId(): string { return `live-web:${this.sessionId}` }
@@ -154,11 +170,23 @@ export class AgentBrowser {
     await this.executions.load()
     if (this.ready) return
     // read() initializes only about:blank; policy is attached before the first external navigation.
-    await this.service.read({ session: `session:${this.browserSessionId}` })
+    try {
+      await openSession(this.service, `session:${this.browserSessionId}`)
+      await this.configurePage()
+    } catch (error) {
+      // A half-configured page must never be reused without its request policy.
+      await this.releaseSession(true)
+      throw error
+    }
+  }
+
+  private async configurePage(): Promise<void> {
     const state = this.service.sessionState({ id: this.browserSessionId })
     const page: Page | undefined = state?.page
     if (!page || typeof page.context !== 'function') throw new Error('browser-provider-incompatible')
     this.page = page; this.context = page.context(); this.pages.add(page)
+    // A headless page cannot be promoted to a window. Never export its cookies or re-open its URL.
+    this.headed = (await this.service.status?.({ session: this.browserSessionId }).catch(() => undefined))?.headless === false
     await page.setViewportSize(this.viewport)
     await this.context.addInitScript(() => {
       // Keep new service workers disabled without breaking SPAs that call navigator.serviceWorker.register().
@@ -230,14 +258,19 @@ export class AgentBrowser {
     this.pages.add(page)
     await page.setViewportSize(this.viewport)
     const cdp = await this.context!.newCDPSession(page); this.cdps.set(page, cdp)
-    if (this.viewport !== INITIAL_VIEWPORT) await this.fitContents(cdp, this.viewport.width, this.viewport.height)
-    page.on('framenavigated', frame => { if (this.page === page && frame === page.mainFrame()) this.live.invalidate() })
+    if (this.viewport !== INITIAL_VIEWPORT) await fitContents(cdp, this.viewport.width, this.viewport.height)
+    page.on('framenavigated', frame => {
+      if (this.page !== page) return
+      if (frame === page.mainFrame()) this.live.invalidate()
+      this.onPageChange?.()
+    })
     page.once('close', () => {
       this.pages.delete(page); this.cdps.delete(page)
       if (this.stopped || this.page !== page) return
       const previous = [...this.pages].reverse().find(candidate => !candidate.isClosed())
       if (previous) this.activatePage(previous)
       else this.live.setPage()
+      this.onPageChange?.()
     })
     cdp.on('Fetch.requestPaused', event => {
       const upgradePolicy = sessionPolicy ?? strictPolicy
@@ -268,7 +301,10 @@ export class AgentBrowser {
     if (cdp) this.live.setPage(page, cdp)
   }
 
-  async restoreViewport(): Promise<void> { await this.resize(INITIAL_VIEWPORT.width, INITIAL_VIEWPORT.height) }
+  async restoreViewport(): Promise<void> {
+    await this.clearLoginHandoff()
+    await this.resize(INITIAL_VIEWPORT.width, INITIAL_VIEWPORT.height)
+  }
 
   async resize(width: number, height: number): Promise<void> {
     if (!this.ready) throw new Error('browser-not-ready')
@@ -281,23 +317,17 @@ export class AgentBrowser {
       for (const [page, cdp] of this.cdps) {
         if (page.isClosed()) continue
         await page.setViewportSize({ width, height })
-        await this.fitContents(cdp, width, height)
+        await fitContents(cdp, width, height)
       }
       this.viewport = width === INITIAL_VIEWPORT.width && height === INITIAL_VIEWPORT.height ? INITIAL_VIEWPORT : { width, height }
     } catch (error) {
       await Promise.allSettled([...this.cdps].map(async ([page, cdp]) => {
         if (page.isClosed()) return
         await page.setViewportSize(this.viewport)
-        await this.fitContents(cdp, this.viewport.width, this.viewport.height)
+        await fitContents(cdp, this.viewport.width, this.viewport.height)
       }))
       throw error
     }
-  }
-
-  // Desktop Chrome can add window insets that make the compositor smaller than the emulated viewport.
-  private async fitContents(cdp: CDPSession, width: number, height: number): Promise<void> {
-    const { windowId } = await cdp.send('Browser.getWindowForTarget')
-    await cdp.send('Browser.setContentsSize', { windowId, width, height })
   }
 
   private async verifiedHandle(target: LocatedControl) {
@@ -562,22 +592,23 @@ export class AgentBrowser {
     }
   }
 
+  private async clearLoginHandoff(): Promise<void> {
+    const controls = this.loginControls
+    delete this.loginControls
+    delete this.loginHandoff
+    await controls?.dispose().catch(() => {})
+  }
+
   /**
    * Owner-UI-only inspection of a login page: extracts non-sensitive clickable login actions
    * (e.g. "快速登录", "SSO 登录") so the owner can complete quick sign-in directly inside chat.
    * Never reads password values, tokens, or query parameters, and never enters model context.
    */
   async inspectLoginPage(): Promise<LoginHandoff | undefined> {
-    if (!this.ready || !this.login) {
-      this.loginControls.clear()
-      delete this.loginHandoff
-      return undefined
-    }
+    await this.clearLoginHandoff()
+    if (!this.ready || !this.login) return undefined
     const page = this.page!
-    const safeUrl = (() => {
-      try { const parsed = new URL(page.url()); return `${parsed.origin}${parsed.pathname}` } catch { return '' }
-    })()
-    const scan = () => page.evaluate((masks) => {
+    const scan = () => page.evaluateHandle((masks): LoginControls => {
       const visible = (el: Element) => {
         if (!el.getClientRects().length) return false
         for (let cur: Element | null = el; cur; cur = cur.parentElement) {
@@ -586,89 +617,102 @@ export class AgentBrowser {
         }
         return true
       }
-      const address = (el: Element): string => {
-        const parts: string[] = []; let cur: Element | null = el
-        while (cur && cur !== document.documentElement) {
-          const elem: Element = cur, parent: Element | null = elem.parentElement
-          const siblings = parent ? Array.from(parent.children).filter(e => e.tagName === elem.tagName) : [elem]
-          parts.unshift(elem.tagName.toLowerCase() + ':nth-of-type(' + (siblings.indexOf(elem) + 1) + ')')
-          cur = parent
-        }
-        return 'html>' + parts.join('>')
+      const mask = masks.join(',') || ':not(*)'
+      const selector = 'button,[role=button],input[type=button],input[type=submit],a[href]'
+      const labelOf = (el: Element) => {
+        if (!el.isConnected || !el.matches(selector) || !visible(el) || el.closest(mask)
+          || el.matches(':disabled') || el.closest('[inert],[aria-disabled=true],footer,[role=contentinfo]')) return ''
+        const value = el instanceof HTMLInputElement && el.matches('[type=button],[type=submit]') ? el.value : ''
+        return (el.getAttribute('aria-label') || (el as HTMLElement).innerText?.trim() || value || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim()
       }
-      const maskedRoots = Array.from(document.querySelectorAll(masks.join(',') || ':not(*)'))
-      const inMask = (el: Element) => maskedRoots.some(root => root === el || root.contains(el))
       const hasPassword = Array.from(document.querySelectorAll('input[type=password]')).some(visible)
       const sensitive = /password|secret|token|api.?key|验证码|密码|密钥/i
       const ignore = /隐私|条款|协议|帮助|客服|反馈|注册|忘记|找回|简体中文|繁體中文|中文|english|日本語|privacy|terms|policy|help|support|forgot|register|sign\s*up|cookie/i
       const primaryPattern = /快速登录|一键登录|快捷登录|立即登录|授权登录|企业微信|微信登录|扫码登录|登录|继续|sso|oauth|quick\s*log\s*in|sign\s*in|log\s*in|continue/i
-      const candidates = Array.from(document.querySelectorAll('button,[role=button],input[type=button],input[type=submit],a[href]'))
-        .filter(el => visible(el) && !inMask(el))
       const seen = new Set<string>()
-      const items: Array<{ selector: string; label: string; primary: boolean }> = []
-      for (const el of candidates) {
-        const input = el as HTMLInputElement
-        if (input.disabled || el.matches(':disabled') || el.closest('[inert],[aria-disabled=true],footer,[role=contentinfo]')) continue
-        const label = (el.getAttribute('aria-label') || ((el as HTMLElement).innerText ?? '').trim() || input.value || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim()
+      const items: Array<{ el: Element; label: string; primary: boolean }> = []
+      for (const el of document.querySelectorAll(selector)) {
+        const label = labelOf(el)
         if (!label || label.length > 60 || sensitive.test(label) || ignore.test(label)) continue
         const isPrimary = primaryPattern.test(label)
         if (el.tagName === 'A' && !isPrimary) continue
         const key = label.toLowerCase()
         if (seen.has(key)) continue
         seen.add(key)
-        items.push({ selector: address(el), label, primary: isPrimary })
+        items.push({ el, label, primary: isPrimary })
       }
       items.sort((a, b) => Number(b.primary) - Number(a.primary))
+      const buttons = items.slice(0, 6)
+      const url = location.origin + location.pathname
       return {
-        title: (document.title || '').trim().slice(0, 200),
-        hasPassword,
-        items: items.slice(0, 6),
+        summary: { url, title: document.title.trim().slice(0, 200), hasPassword, items: buttons.map(({ label, primary }) => ({ label, primary })) },
+        // Keep the original nodes inside this document. Late-loading siblings can change CSS positions.
+        resolve(index) {
+          const button = buttons[index]
+          return button && url === location.origin + location.pathname && labelOf(button.el) === button.label ? button.el : null
+        },
       }
-    }, this.site.screenshotMasks).catch(() => undefined)
-    let raw = await scan()
-    if (raw && !raw.items.length && !raw.hasPassword) {
-      await page.waitForLoadState('networkidle', { timeout: 1200 }).catch(() => {})
-      raw = (await scan()) ?? raw
+    }, this.site.screenshotMasks)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controls = await scan().catch(() => undefined)
+      if (!controls) return undefined
+      const summary = await controls.evaluate(group => group.summary).catch(() => undefined)
+      if (!summary || !this.login || this.stopped) { await controls.dispose().catch(() => {}); return undefined }
+      if (attempt === 0 && !summary.items.length && !summary.hasPassword) {
+        await controls.dispose().catch(() => {})
+        await page.waitForLoadState('networkidle', { timeout: 1200 }).catch(() => {})
+        continue
+      }
+      const { items, ...info } = summary
+      // Every inspection issues fresh owner-only references, even on the same URL.
+      const actions = items.map(({ label, primary }) => ({ ref: randomBytes(16).toString('base64url'), label, ...(primary ? { primary } : {}) }))
+      this.loginControls = controls
+      this.loginHandoff = { ...info, actions }
+      return this.loginHandoff
     }
-    if (!raw) return undefined
-    this.loginControls.clear()
-    const actions: LoginHandoff['actions'] = raw.items.map((item, idx) => {
-      const ref = `l${idx}`
-      this.loginControls.set(ref, { ref, selector: item.selector, label: item.label, primary: item.primary, frame: page.mainFrame() })
-      return { ref, label: item.label, ...(item.primary ? { primary: true } : {}) }
-    })
-    this.loginHandoff = { url: safeUrl, title: raw.title, hasPassword: raw.hasPassword, actions }
-    return this.loginHandoff
+    return undefined
   }
 
   /** Clicks an owner-selected login action and observes immediately if sign-in completes. */
   async clickLoginAction(ref: string, signal: AbortSignal): Promise<PageObservation | undefined> {
-    if (!this.ready || !this.login) throw new Error('stale-handoff')
-    const entry = this.loginControls.get(ref)
-    if (!entry || entry.frame.isDetached()) throw new Error('stale-handoff')
+    const controls = this.loginControls
+    const index = this.loginHandoff?.actions.findIndex(action => action.ref === ref) ?? -1
+    if (!this.ready || !this.login || !controls || index < 0) throw new Error('stale-handoff')
     const page = this.page!
-    const locator = entry.frame.locator(entry.selector)
-    if (await locator.count() !== 1 || !await locator.isVisible()) throw new Error('stale-handoff')
-    const currentLabel = await locator.evaluate(el => {
-      const input = el as HTMLInputElement
-      if (input.disabled || el.matches(':disabled') || el.closest('[inert],[aria-disabled=true]')) return ''
-      return (el.getAttribute('aria-label') || ((el as HTMLElement).innerText ?? '').trim() || input.value || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim()
-    })
-    if (currentLabel !== entry.label) throw new Error('stale-handoff')
-    signal.throwIfAborted()
-    await locator.click({ timeout: 5000 })
-    const deadline = Date.now() + 3500
-    while (Date.now() < deadline) {
-      signal.throwIfAborted()
-      await page.waitForLoadState('domcontentloaded', { timeout: 800 }).catch(() => {})
-      if (!await this.refreshLoginState()) break
-      await new Promise(resolve => setTimeout(resolve, 150))
+    // Some SSO pages wait for an asynchronous response before navigating. Observe only
+    // requests started by this page during the handoff, never their payloads.
+    const pending = new Set<Request>()
+    const started = (request: Request) => {
+      if (['xhr', 'fetch', 'document'].includes(request.resourceType())) pending.add(request)
     }
-    signal.throwIfAborted()
-    if (!await this.refreshLoginState()) {
-      this.loginControls.clear()
-      delete this.loginHandoff
-      return this.observe()
+    let settledAt = 0
+    const finished = (request: Request) => { if (pending.delete(request)) settledAt = Date.now() }
+    const target = await controls.evaluateHandle((group, i) => group.resolve(i), index).catch(() => undefined)
+    try {
+      const button = target?.asElement()
+      if (!button || controls !== this.loginControls) throw new Error('stale-handoff')
+      await this.clearLoginHandoff()
+      signal.throwIfAborted()
+      page.on('request', started).on('requestfinished', finished).on('requestfailed', finished)
+      await button.click({ timeout: 5000 })
+      const clickedAt = Date.now()
+      // Keep the short handoff for additional verification, but allow a pending
+      // request to finish and its response handler to redirect. Never replay the click.
+      while (true) {
+        signal.throwIfAborted()
+        await page.waitForLoadState('domcontentloaded', { timeout: 800 }).catch(() => {})
+        const login = await this.refreshLoginState()
+        signal.throwIfAborted()
+        if (!login) return await this.observe()
+        const now = Date.now(), elapsed = now - clickedAt
+        const awaitingRedirect = pending.size > 0 || now - settledAt < 750
+        if (elapsed >= 15_000 || (elapsed >= 3500 && (this.loginFormVisible || !awaitingRedirect))) break
+        await delay(150, undefined, { signal })
+      }
+    } finally {
+      page.off('request', started).off('requestfinished', finished).off('requestfailed', finished)
+      await target?.dispose().catch(() => {})
+      if (controls === this.loginControls) await this.clearLoginHandoff()
     }
     await this.inspectLoginPage()
     return undefined
@@ -681,9 +725,21 @@ export class AgentBrowser {
     return control
   }
 
+  // A single pending boolean per frame. No callable binding or page data crosses
+  // the boundary. After the first mutation the next snapshot re-arms the tracker.
+  private armTracker(tracker: PageTracker): void {
+    if (!this.onPageChange || this.stopped || this.waiting.has(tracker)) return
+    const wait = tracker.evaluate(t => t.waitForChange()).catch(() => true).then(changed => {
+      this.waiting.delete(tracker)
+      if (changed && !this.stopped) this.onPageChange?.()
+    })
+    this.waiting.set(tracker, wait)
+  }
+
   private async releaseTracker(frame: Frame, tracker: PageTracker): Promise<void> {
     this.trackers.delete(frame)
     await tracker.evaluate(t => t.disconnect()).catch(() => {})
+    await this.waiting.get(tracker)
     await tracker.dispose().catch(() => {})
   }
 
@@ -719,7 +775,9 @@ export class AgentBrowser {
       approvalEnabled: this.canApproveAt(page.url()),
       sessionMode: this.sessionMode,
     }
-    const main = await page.mainFrame().evaluate(observePage, { ...evalArgs, tracker: await this.trackerFor(page.mainFrame()) })
+    const tracker = await this.trackerFor(page.mainFrame())
+    const main = await page.mainFrame().evaluate(observePage, { ...evalArgs, tracker })
+    this.armTracker(tracker)
     const controls: LocatedControl[] = main.controls.map(control => ({ ...control, frame: page.mainFrame() }))
     const childFrames = await this.sameOriginChildFrames(page)
     for (const [frame, tracker] of this.trackers) {
@@ -742,7 +800,11 @@ export class AgentBrowser {
     for (let i = 0; i < childFrames.length; i++) {
       const child = childFrames[i]!
       const prefix = `f${i + 1}`
-      const sub = await this.trackerFor(child).then(tracker => child.evaluate(observePage, { ...evalArgs, tracker })).catch(() => undefined)
+      const sub = await this.trackerFor(child).then(async tracker => {
+        const data = await child.evaluate(observePage, { ...evalArgs, tracker })
+        this.armTracker(tracker)
+        return data
+      }).catch(() => undefined)
       if (!sub) continue
       readChildCount++
       if (sub.hasLoginInput) hasLoginInput = true
@@ -851,7 +913,7 @@ export class AgentBrowser {
       await Promise.allSettled(childFrames.map(frame => frame.waitForLoadState('domcontentloaded', { timeout: 3000 })))
     }
     let result = await this.snapshot(page)
-    if (this.sessionMode && !result.hasLoginInput && !result.records.length && !result.document.blocks.length && result.text.trim().length < 40) {
+    if (!onlyChanges && this.sessionMode && !result.hasLoginInput && !result.records.length && !result.document.blocks.length && result.text.trim().length < 40) {
       await page.waitForLoadState('networkidle', { timeout: 1500 }).catch(() => {})
       result = await this.snapshot(page)
     }
@@ -946,15 +1008,29 @@ export class AgentBrowser {
     else if (input.kind === 'text') await page.keyboard.insertText(input.text)
     else if (input.kind === 'key') await page.keyboard.press(input.key)
   }
-  async close(): Promise<void> {
+  async close(reclaim = false): Promise<void> {
     this.stopped = true
+    delete this.onPageChange
+    await this.clearLoginHandoff()
     await this.approvals.clear()
     await Promise.all([...this.trackers].map(([frame, tracker]) => this.releaseTracker(frame, tracker)))
     await this.live.close()
     await Promise.allSettled([...this.cdps.values()].map(cdp => cdp.detach()))
-    await Promise.allSettled([...this.pages].map(page => page.close()))
+    await this.releaseSession(reclaim)
+  }
+
+  private async releaseSession(reclaim: boolean): Promise<void> {
     const state = this.service.sessionState({ id: this.browserSessionId })
+    const context: BrowserContext | undefined = this.context ?? state?.context
+    const browser = reclaim ? context?.browser() : null
+    // Let the provider persist any scoped auth state before closing the pages.
     if (state) await this.service.closePage(state)
+    await Promise.allSettled([...this.pages].map(page => page.close()))
+    this.pages.clear()
+    this.cdps.clear()
+    delete this.page
+    delete this.context
+    if (browser) await releaseIdleBrowser(this.service, browser)
   }
 }
 

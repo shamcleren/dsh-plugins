@@ -91,7 +91,15 @@ function displayHost(url: string, fallback: string): string {
 
 function SnapshotCard({ remote, sessionId, snapshot: original, t, openPanel, openBrowser }: Props & { snapshot: PresentationSnapshot }) {
   const store = workspaceStore(remote, sessionId)
-  const { state, connection, busy } = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  // Older cards keep their own interactive snapshot. Do not render every past
+  // turn for each new revision or keystroke in the current workspace.
+  const workspace = useSyncExternalStore(store.subscribe, () => {
+    const value = store.getSnapshot()
+    const state = value.state
+    return state && state.generation === original.generation && (!state.presentation || state.presentation.id === original.id)
+      ? value : undefined
+  })
+  const { state, connection, busy } = workspace ?? {}
   const listing = currentListing(state)
   const candidate = state?.presentation
   const current = state?.observation ?? listing ?? state?.details

@@ -37,7 +37,7 @@ beforeAll(async () => {
     selectors: Object.fromEntries(['search', 'results', 'card', 'name', 'type', 'version', 'tags', 'description'].map(key => [key, '.' + key])) })
   const fixtureKey = createPublicKey(await readFile(join(directory, 'cert.pem'))).export({ type: 'spki', format: 'der' })
   const fixturePin = createHash('sha256').update(fixtureKey).digest('base64')
-  browser = await chromium.launch({ headless: true, args: ['--ignore-certificate-errors-spki-list=' + fixturePin], ...(process.env.DSH_SAAS_BROWSER ? { executablePath: process.env.DSH_SAAS_BROWSER } : process.platform === 'darwin' ? { channel: 'chrome' } : {}) })
+  browser = await chromium.launch({ headless: true, args: ['--ignore-certificate-errors-spki-list=' + fixturePin] })
 }, 30_000)
 afterAll(async () => {
   await browser?.close()
