@@ -225,11 +225,11 @@
       "versions": [
         {
           "version": "0.1.6",
-          "publishTimestamp": 1797745888,
+          "publishTimestamp": 1797755399,
           "source": {
             "type": "git",
             "url": "https://github.com/shamcleren/dsh-plugins",
-            "commit": "0068b4c265e8e17b1c28cfb43a47e67071a743e3",
+            "commit": "b2ae763f967e2c6ffcbdbbb650323ef4a8cf36fe",
             "path": "plugins/live-web"
           },
           "engines": {
